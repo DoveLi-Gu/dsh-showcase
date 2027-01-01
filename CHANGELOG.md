@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 社区插件目录
+
+- 新增 `screenshots.json` 和 PNG 版插件图标，供社区目录展示两套主题的桌面、手机和完整报告截图。此次只更新仓库展示素材，npm 插件仍为 0.1.9。
+
 ## [0.1.9] - 2027-01-01
 
 [发布公告与升级说明](docs/RELEASE_v0.1.9_ZH.md) · [与 v0.1.8 比较](https://github.com/DoveLi-Gu/dsh-showcase/compare/v0.1.8...v0.1.9)
