@@ -108,7 +108,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.4",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": "^0.2.0-rc.2",
@@ -128,7 +128,7 @@
     "rolldown": "1.2.4",
     "tsx": "latest",
     "typescript": "latest",
-    "vite": "latest",
-    "vitest": "^4.1.11"
+    "vite": "8.2.6",
+    "vitest": "^4.1.12"
   }
 }
