@@ -21,7 +21,7 @@ v0.1.9 更新了帝江号的总控节点和鲸鱼娘的状态互动。两套主�
 
 当前兼容 DSH `0.2.0-rc.2` 及同一 0.2 系列。安装后从 DSH 侧栏进入 **插件**，打开 `dsh-showcase`，在 `dsh-showcase/plugin` 行点击 **配置**；Node.js 使用 `22.19+` 或 `24+`。旧版 DSH 0.1 不属于本版本的兼容目标。
 
-插件已经包含 DSH 目录常用的 `engines.dsh` 兼容声明、工业风图标和中英文展示元数据。官方目前没有统一的插件商店提交页面；可通过 GitHub 的 `dsh-plugin` Topic、DeepSeek Harness 的 **Show Your Plugins** Discussions，以及非官方社区目录增加曝光。目录收录由各项目自行扫描或审核，可能存在延迟，不代表已自动收录。
+支持「发现」的 DSH 可以添加[本项目维护的插件索引](README.md#在-dsh-中查找插件)，按名称搜索 `dsh-showcase`。社区市场独立维护，版本展示可能晚于 npm。
 
 维护与发布相关文档：
 
