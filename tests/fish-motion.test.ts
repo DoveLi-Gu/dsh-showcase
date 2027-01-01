@@ -16,7 +16,7 @@ function emitter() {
   };
 }
 
-async function fixture(reduce = false, finePointer = true) {
+async function fixture(reduce = false, finePointer = true, storage?: Pick<Storage, 'getItem' | 'setItem'>, preference?: string) {
   const { fishMotionScript } = await import(modulePath);
   const styles = new Map<string, string>();
   const frames = new Map<number, () => void>();
@@ -26,12 +26,14 @@ async function fixture(reduce = false, finePointer = true) {
     return item;
   }
   const avatar = region('companion');
+  const cue = { textContent: 'Review' };
+  avatar.querySelector = () => cue;
   avatar.getBoundingClientRect = () => ({ left: 0, width: 200, height: 200, bottom: 200 });
   const task = region('task');
   const route = region('route');
   const metricRegion = region('metrics');
   const metric: any = {
-    attributes: new Set<string>(),
+    attributes: new Set<string>(), dataset: { fishHint: 'Read checks' },
     closest: (selector: string) => selector === '.metric' ? metric : metricRegion,
     toggleAttribute: (name: string, enabled: boolean) => enabled ? metric.attributes.add(name) : metric.attributes.delete(name),
   };
@@ -48,7 +50,8 @@ async function fixture(reduce = false, finePointer = true) {
     contains: (element: unknown) => [avatar, task, route, metricRegion].includes(element as any),
   };
   const doc = { ...emitter(), hidden: false, querySelector: () => root };
-  const win = emitter();
+  const win = { ...emitter(), localStorage: storage };
+  if (preference) root.dataset.fishPreference = preference;
   const reduced = { ...emitter(), matches: reduce };
   const fine = { ...emitter(), matches: finePointer };
   runInNewContext(fishMotionScript, {
@@ -65,10 +68,43 @@ async function fixture(reduce = false, finePointer = true) {
     }
     expect(frames.size).toBe(0);
   };
-  return { root, brief, avatar, task, route, metric, toggle, label, doc, win, reduced, fine, styles, frames, move, flush };
+  return { root, brief, avatar, cue, task, route, metric, toggle, label, doc, win, reduced, fine, styles, frames, move, flush };
 }
 
 describe('offline fish companion interactions', () => {
+  it('remembers an explicit setting across reloads and follows changes in another tab', async () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+    };
+    const first = await fixture(false, true, storage);
+    expect(values.size).toBe(0);
+    first.toggle.checked = false;
+    first.toggle.emit('change');
+    const next = await fixture(false, true, storage);
+    expect(next.root.dataset.fishMotion).toBe('quiet');
+    const key = 'blue-big-fish-motion-v1';
+    next.win.emit('storage', { key, newValue: 'full' });
+    expect(next.toggle.checked).toBe(true);
+    next.win.emit('storage', { key: null, newValue: null });
+    next.reduced.matches = true;
+    next.reduced.emit('change');
+    expect(next.toggle.checked).toBe(false);
+    values.set(key, 'invalid');
+    expect((await fixture(true, true, storage)).toggle.checked).toBe(false);
+  });
+
+  it('respects a saved HTML preference when storage is blocked and accepts a new choice', async () => {
+    const denied = () => { throw new Error('Storage denied'); };
+    const f = await fixture(false, true, { getItem: denied, setItem: denied }, 'quiet');
+    expect(f.toggle.checked).toBe(false);
+    f.toggle.checked = true;
+    f.toggle.emit('change');
+    expect(f.root.dataset.fishPreference).toBe('full');
+    expect(f.root.dataset.fishMotion).toBe('full');
+  });
+
   it('starts in quiet mode for reduced motion, retaining expression feedback', async () => {
     const f = await fixture(true);
     expect(f.root.dataset.fishMotion).toBe('quiet');
@@ -100,9 +136,25 @@ describe('offline fish companion interactions', () => {
     f.move(f.metric); f.flush();
     expect(f.metric.attributes.has('data-fish-active')).toBe(true);
     expect(f.brief.dataset.fishAttention).toBe('metrics');
+    expect(f.cue.textContent).toBe('Read checks');
     f.move(f.task); f.flush();
     expect(f.metric.attributes.has('data-fish-active')).toBe(false);
+    expect(f.cue.textContent).toBe('Review');
     expect(f.root.dataset).not.toHaveProperty('status');
+  });
+
+  it('follows the most recent input and restores the focused hint after pointer leave', async () => {
+    const f = await fixture();
+    f.root.emit('focusin', { target: f.avatar });
+    f.move(f.metric);
+    expect(f.cue.textContent).toBe('Read checks');
+    f.brief.emit('pointerleave');
+    expect(f.brief.dataset.fishAttention).toBe('companion');
+    expect(f.cue.textContent).toBe('Review');
+    f.move(f.metric);
+    f.root.emit('focusin', { target: f.task });
+    expect(f.brief.dataset.fishAttention).toBe('task');
+    expect(f.metric.attributes.has('data-fish-active')).toBe(false);
   });
 
   it('supports keyboard attention independently of the pointer', async () => {

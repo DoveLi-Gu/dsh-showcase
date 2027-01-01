@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
+import { fixtureRevision } from "./git-fixture";
 import { generateLayoutSummary } from "../plugin/layout-summary.js";
 
 const temporaryDirectories: string[] = [];
@@ -38,7 +39,9 @@ async function createProject(status: "completed" | "partial" | "failed") {
   const projectPath = await mkdtemp(join(tmpdir(), "dsh-status-poster-"));
   temporaryDirectories.push(projectPath);
   await mkdir(join(projectPath, ".showcase"), { recursive: true });
-  await writeFile(join(projectPath, ".showcase", "report.json"), JSON.stringify(createReport(status)), "utf8");
+  const report = createReport(status);
+  if (status === "completed") Object.assign(report.git, await fixtureRevision(projectPath));
+  await writeFile(join(projectPath, ".showcase", "report.json"), JSON.stringify(report), "utf8");
   return projectPath;
 }
 

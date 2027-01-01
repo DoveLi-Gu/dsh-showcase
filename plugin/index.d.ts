@@ -19,6 +19,7 @@ export const Config: {
 };
 export function apply(ctx: {
   connection?: unknown;
+  get?(name: "workingDirectory"): { get(session: unknown): string | undefined; host?(session: unknown): string | undefined } | undefined;
   settings: {
     describe?(): Array<{ ns: string; value?: Partial<Record<"theme" | "generatePoster", unknown>>; revision?: number }>;
     update?(namespace: string, patch: ShowcaseSettingsInput, expectedRevision?: number): Promise<void>;

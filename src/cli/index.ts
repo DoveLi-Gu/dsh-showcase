@@ -6,7 +6,14 @@ import { capture, init } from "./commands";
 export { capture, init } from "./commands";
 
 async function main() {
-  const [command] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [command] = args;
+  const usage = "Usage: dsh-showcase <init|capture> [--help]";
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(usage);
+    return;
+  }
+  if (args.length !== 1) throw new Error(usage);
   if (command === "init") {
     console.log(`Created ${await init()}`);
     return;
@@ -18,7 +25,7 @@ async function main() {
     if (report.task.status === "failed") process.exitCode = 1;
     return;
   }
-  throw new Error("Usage: dsh-showcase <init|capture>");
+  throw new Error(usage);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { capture, init } from "../src/cli/index";
+import { readConfig } from "../src/cli/commands";
 
 const execFileAsync = promisify(execFile);
 const temporaryDirectories: string[] = [];
@@ -31,6 +32,53 @@ async function createCaptureProject(packageName?: string) {
 }
 
 describe("capture", () => {
+  it("does not run commands or write a report for help or unsupported arguments", async () => {
+    const cwd = await createCaptureProject();
+    await writeFile(join(cwd, ".showcase", "config.json"), JSON.stringify({
+      tests: [`"${process.execPath}" -e "require('fs').writeFileSync('sentinel','changed')"`],
+    }));
+    const run = (...args: string[]) => execFileAsync(process.execPath, [tsxCliPath, showcaseCliPath, ...args], { cwd, windowsHide: true });
+    expect((await run("capture", "--help")).stdout).toContain("Usage");
+    await expect(run("capture", "--project", "elsewhere")).rejects.toMatchObject({ code: 1 });
+    await expect(readFile(join(cwd, "sentinel"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(join(cwd, ".showcase", "report.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("rejects invalid commands when reading the plan, before capture", async () => {
+    const cwd = await createCaptureProject();
+    await writeFile(join(cwd, ".showcase", "config.json"), JSON.stringify({ tests: [{ command: "node -v", timeoutMs: -1 }] }));
+    await expect(readConfig(cwd)).rejects.toThrow(/index 0.*timeoutMs/);
+  });
+
+  it("keeps index-only changes and unresolved conflicts under review even if tests pass", async () => {
+    const cwd = await createCaptureProject();
+    const git = (...args: string[]) => execFileAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd, windowsHide: true });
+    await writeFile(join(cwd, ".showcase", "config.json"), JSON.stringify({ tests: [`"${process.execPath}" -v`] }));
+    const file = join(cwd, "file.txt");
+    await writeFile(file, "base\n");
+    await git("add", "file.txt");
+    await git("commit", "-m", "base");
+    await writeFile(file, "staged\n");
+    await git("add", "file.txt");
+    await writeFile(file, "base\n");
+    const staged = JSON.parse(await readFile(await capture(cwd), "utf8"));
+    expect(staged.tests[0].status).toBe("passed");
+    expect(staged.task.status).toBe("partial");
+    expect(staged.warnings.join(" ")).toMatch(/staged/i);
+
+    await writeFile(file, "staged\n");
+    await git("commit", "-m", "first change");
+    await git("branch", "first");
+    await git("checkout", "-b", "other", "HEAD~1");
+    await writeFile(file, "conflicting\n");
+    await git("commit", "-am", "other change");
+    await expect(git("merge", "first")).rejects.toMatchObject({ code: 1 });
+    const conflict = JSON.parse(await readFile(await capture(cwd), "utf8"));
+    expect(conflict.tests[0].status).toBe("passed");
+    expect(conflict.task.status).toBe("partial");
+    expect(conflict.warnings.join(" ")).toMatch(/conflict/i);
+  }, 15_000);
+
   it("uses the package name and preserves existing screenshot evidence", async () => {
     const projectPath = await createCaptureProject("another-project");
     const screenshot = {

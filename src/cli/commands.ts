@@ -32,6 +32,15 @@ function assertConfig(value: unknown): asserts value is ShowcaseConfig {
   if (config.tests !== undefined && !Array.isArray(config.tests)) {
     throw new Error("Invalid .showcase/config.json: tests must be an array.");
   }
+  config.tests?.forEach((test, index) => {
+    const command = typeof test === "string" ? test : test?.command;
+    if (typeof command !== "string" || !command.trim()) {
+      throw new Error(`Invalid test entry at index ${index}: command must be a non-empty string.`);
+    }
+    if (typeof test !== "string" && test.timeoutMs !== undefined && !isValidTimeout(test.timeoutMs)) {
+      throw new Error(`Invalid test entry at index ${index}: timeoutMs must be a positive integer no greater than ${MAX_TIMER_MS}.`);
+    }
+  });
   if (config.baseRef !== undefined && (typeof config.baseRef !== "string" || !config.baseRef.trim())) {
     throw new Error("Invalid .showcase/config.json: baseRef must be a non-empty string.");
   }
@@ -78,20 +87,6 @@ async function resolveProjectName(cwd: string, existingName?: string) {
     // Non-package projects fall back to the previous report name or directory.
   }
   return existingName?.trim() || basename(cwd);
-}
-
-function normalizeTest(test: TestConfig, index: number, defaultTimeoutMs?: number) {
-  if (typeof test === "string") {
-    if (!test.trim()) throw new Error(`Invalid test entry at index ${index}: command must be a non-empty string.`);
-    return { command: test, id: `test-${index + 1}`, timeoutMs: defaultTimeoutMs };
-  }
-  if (!test || typeof test.command !== "string" || !test.command.trim()) {
-    throw new Error(`Invalid test entry at index ${index}: command must be a non-empty string.`);
-  }
-  if (test.timeoutMs !== undefined && !isValidTimeout(test.timeoutMs)) {
-    throw new Error(`Invalid test entry at index ${index}: timeoutMs must be a positive integer no greater than ${MAX_TIMER_MS}.`);
-  }
-  return { command: test.command, id: `test-${index + 1}`, timeoutMs: test.timeoutMs ?? defaultTimeoutMs };
 }
 
 function combineRedaction(summaries: RedactionSummary[]): RedactionSummary {
@@ -187,7 +182,6 @@ async function captureLocked(cwd: string): Promise<string> {
   ]);
   const projectName = await resolveProjectName(cwd, existingReport?.project?.name);
   await projectFile(cwd, ".showcase/report.json");
-  const normalizedTests = (config.tests ?? []).map((test, index) => normalizeTest(test, index, config.timeoutMs));
   const gitBefore = await collectGitChange(cwd, { baseRef: config.baseRef });
   const receipts = [];
   const redactions: RedactionSummary[] = [];
@@ -197,12 +191,13 @@ async function captureLocked(cwd: string): Promise<string> {
     redactions.push(result.summary);
     return result.text;
   };
-  for (const normalized of normalizedTests) {
-    const receipt = await runCommand(normalized.command, { cwd, id: normalized.id, timeoutMs: normalized.timeoutMs });
+  for (const [index, test] of (config.tests ?? []).entries()) {
+    const { command, timeoutMs = config.timeoutMs } = typeof test === "string" ? { command: test } : test;
+    const receipt = await runCommand(command, { cwd, id: `test-${index + 1}`, timeoutMs });
     receipts.push({ ...receipt, command: sanitize(receipt.command), output: sanitize(receipt.output) });
   }
 
-  const git = await collectGitChange(cwd, { baseRef: config.baseRef, includeDiff: true });
+  const { captureWarnings: warnings = [], ...git } = await collectGitChange(cwd, { baseRef: config.baseRef, includeDiff: true });
   for (const file of git.files) {
     if (file.diff !== undefined) {
       const diff = sanitize(file.diff);
@@ -210,11 +205,12 @@ async function captureLocked(cwd: string): Promise<string> {
       file.diff = diff.slice(0, 16_000);
     }
   }
-  const changedDuringTests = gitBefore.fingerprint !== git.fingerprint;
-  const warnings = changedDuringTests ? ["Workspace changed while verification ran; review the new changes and rerun capture."] : [];
+  if (gitBefore.fingerprint !== git.fingerprint) {
+    warnings.push("Workspace changed while verification ran; review the new changes and rerun capture.");
+  }
   const hasFailedTest = receipts.some((receipt) => receipt.status === "failed");
   const gitUnavailable = git.baseRef === "NO_GIT" && git.headRef === "NO_GIT";
-  const status = hasFailedTest ? "failed" : receipts.length === 0 || gitUnavailable || changedDuringTests ? "partial" : "completed";
+  const status = hasFailedTest ? "failed" : receipts.length === 0 || gitUnavailable || warnings.length ? "partial" : "completed";
   const report = reportSchema.parse({
     version: 1,
     generatedAt: new Date().toISOString(),

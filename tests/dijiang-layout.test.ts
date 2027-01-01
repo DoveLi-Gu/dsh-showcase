@@ -26,6 +26,20 @@ describe("shared Dijiang evidence console", () => {
     expect(html).not.toContain('class="rail"');
   });
 
+  it("marks one actionable node, preferring failing receipts and then missing visual evidence", () => {
+    const failed = render({ visualProject: true, testReceipts: [
+      { command: "first", status: "passed", exitCode: 0 },
+      { command: "second", status: "failed", exitCode: 2 },
+    ] });
+    const priority = (html: string) => [...html.matchAll(/<a href="#ed-(\w+)" class="ed-node" data-priority/g)].map(m => m[1]);
+    expect(priority(failed)).toEqual(["tests"]);
+    expect(failed).toContain('<li data-status="failed"><details open>');
+    expect(failed).toContain("测试未通过，请查看下方的验证回执。");
+    const passing = { testCount: 1, passedTests: 1, testReceipts: [{ command: "test", status: "passed", exitCode: 0 }] };
+    expect(priority(render({ ...passing, visualProject: true }))).toEqual(["captures"]);
+    expect(priority(render({ ...passing, visualProject: false }))).toEqual([]);
+  });
+
   it("embeds each capture only once and supports original-image download without a remote dependency", () => {
     const image = solidPng(64, 64).toString("base64");
     const html = render({ posterScreenshots: [{ label: "Current capture", mimeType: "image/png", image }] });
@@ -107,11 +121,14 @@ describe("shared Dijiang evidence console", () => {
     expect(html).toContain("ed-lateral-reveal");
     expect(html.includes("html:not([data-loader-ready=true]) .dijiang-console{visibility:hidden}")).toBe(false);
     expect(html.includes(".dijiang-console{visibility:visible}")).toBe(true);
-    expect(html.includes("report?.setAttribute('inert','')")).toBe(true);
-    expect(html.includes("report?.removeAttribute('inert')")).toBe(true);
+    expect(html).toContain("querySelectorAll('.dijiang-console,.ed-skip')");
+    expect(html).toContain("area.setAttribute('inert','')");
+    expect(html).toContain("area.removeAttribute('inert')");
+    expect(html).toContain("html[data-dijiang-motion=accessible] .dijiang-console *::before");
+    expect(html).toContain("html[data-dijiang-motion=accessible] .dijiang-console *::after");
     expect(html).toContain("document.hidden");
     expect(html).toContain('<option value="120">120 FPS</option>');
-    expect(html).toContain("Math.min(devicePixelRatio||1,1.5)");
+    expect(html).toContain("Math.min(devicePixelRatio||1,1.5,2400/Math.max(1,box.width),1600/Math.max(1,box.height))");
     expect(html).toContain("IntersectionObserver");
     expect(html).not.toContain('class="field-loader-diagram"');
   });
@@ -119,11 +136,13 @@ describe("shared Dijiang evidence console", () => {
   it("uses neutral official-site colors, a dark loader and restrained navigation accents", () => {
     const html = render();
     expect(html).toContain(".loader.loader--field{--paper:#141414;--ink:#fff");
-    expect(html).toContain(".ed-stages a[aria-current]{background:var(--inset)");
+    expect(html).toContain(".ed-stages a[aria-current]{background:var(--signal)");
     expect(html).toContain(".ed-station{--ink:#fff;--paper:#191919");
     expect(html).toContain(".dijiang-console[data-status=failed] .ed-verdict>span{background:var(--signal);color:#191919;border:1px solid var(--ink)}");
     expect(html).toContain(".ed-receipt-mark{display:grid;place-items:center;width:16px;height:16px;color:#191919;background:var(--signal)");
     expect(html).toContain("getComputedStyle(canvas).getPropertyValue('--contour')");
-    for (const oldColor of ["#e8e8e2", "#ddded6", "#fff500", "#1b1d19"]) expect(html).not.toContain(oldColor);
+    expect(html).toContain("--paper:#e8e8e2");
+    expect(html).toContain("--signal:#fff500");
+    expect(html).toContain("--signal:#14d0d0");
   });
 });

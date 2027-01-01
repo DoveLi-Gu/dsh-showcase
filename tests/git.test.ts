@@ -109,4 +109,36 @@ describe("collectGitChange", () => {
     expect(change.files[0].diffTruncated).toBe(true);
   });
 
+  it("fingerprints the staged version even when both the working file and status codes stay the same", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "showcase-index-"));
+    temporaryDirectories.push(cwd);
+    await git(cwd, ["init"]);
+    const file = join(cwd, "file.txt");
+    const stage = async (contents: string) => {
+      await writeFile(file, contents);
+      await git(cwd, ["add", "file.txt"]);
+      await writeFile(file, "same working copy\n");
+      return collectGitChange(cwd);
+    };
+    const first = await stage("first version\n");
+    const second = await stage("second version\n");
+    expect(first.files).toEqual(second.files);
+    expect(first.fingerprint).not.toBe(second.fingerprint);
+    expect((await collectGitChange(cwd)).fingerprint).toBe(second.fingerprint);
+  });
+
+  it("keeps the tracked deletion and its patch when an untracked copy remains", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "showcase-untrack-"));
+    temporaryDirectories.push(cwd);
+    await git(cwd, ["init"]);
+    await writeFile(join(cwd, "local.txt"), "original\n");
+    await git(cwd, ["add", "local.txt"]);
+    await git(cwd, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base"]);
+    await git(cwd, ["rm", "--cached", "local.txt"]);
+    const change = await collectGitChange(cwd, { includeDiff: true });
+    expect(change.files).toEqual([expect.objectContaining({
+      path: "local.txt", status: "deleted", deletions: 1, diff: expect.stringContaining("-original"),
+    })]);
+  });
+
 });

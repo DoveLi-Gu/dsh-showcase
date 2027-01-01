@@ -1,59 +1,13 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { inspectWorkspace, runGit } from "../../plugin/git-workspace.js";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { GitChange } from "./report-schema";
 
 const execFileAsync = promisify(execFile);
 type GitFile = GitChange["files"][number];
+type CollectedChange = GitChange & { captureWarnings?: string[] };
 export type CollectGitOptions = { baseRef?: string; includeDiff?: boolean };
-const scope = ["--", ".", ":(exclude).showcase"];
-
-async function runGit(cwd: string, args: string[]): Promise<string> {
-  try {
-    const pending = execFileAsync("git", args, { cwd, encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
-    pending.child.stdin?.end();
-    return (await pending).stdout;
-  } catch (error) {
-    throw new Error(`Unable to run git: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-function state(code: string): GitFile["status"] {
-  if (/[RC]/.test(code)) return "renamed";
-  if (code.includes("?")) return "untracked";
-  if (code.includes("D")) return "deleted";
-  if (code.includes("A")) return "added";
-  return "modified";
-}
-
-function parseStatus(output: string, prefix: string) {
-  const result = new Map<string, Pick<GitFile, "status" | "previousPath">>();
-  const entries = output.split("\0");
-  const local = (path: string) => path.startsWith(prefix) ? path.slice(prefix.length) : path;
-  for (let i = 0; i < entries.length && entries[i]; i++) {
-    const code = entries[i].slice(0, 2);
-    const path = local(entries[i].slice(3));
-    const status = state(code);
-    const previousPath = status === "renamed" ? local(entries[++i] ?? "") : undefined;
-    if (!path.startsWith(".showcase/")) result.set(path, { status, ...(previousPath ? { previousPath } : {}) });
-  }
-  return result;
-}
-
-function parseNames(output: string) {
-  const result = new Map<string, Pick<GitFile, "status" | "previousPath">>();
-  const entries = output.split("\0");
-  for (let i = 0; i < entries.length && entries[i]; i++) {
-    const status = state(entries[i]);
-    const first = entries[++i];
-    if (status === "renamed") result.set(entries[++i], { status, previousPath: first });
-    else result.set(first, { status });
-  }
-  return result;
-}
 
 function parseNumstat(output: string) {
   const result = new Map<string, Pick<GitFile, "additions" | "deletions">>();
@@ -88,41 +42,15 @@ async function collectFileDiff(cwd: string, baseCommit: string, file: GitFile): 
   }
 }
 
-export async function collectGitChange(cwd: string, options: CollectGitOptions = {}): Promise<GitChange> {
+export async function collectGitChange(cwd: string, options: CollectGitOptions = {}): Promise<CollectedChange> {
   try {
     if ((await runGit(cwd, ["rev-parse", "--is-inside-work-tree"])).trim() !== "true") throw new Error("Not a worktree");
   } catch {
     return { baseRef: "NO_GIT", headRef: "NO_GIT", files: [], summary: { changedFiles: 0, additions: 0, deletions: 0 } };
   }
-  const prefix = (await runGit(cwd, ["rev-parse", "--show-prefix"])).replace(/\r?\n$/, "");
-  let headCommit: string | undefined;
-  try { headCommit = (await runGit(cwd, ["rev-parse", "--verify", "HEAD"])).trim(); } catch { /* Unborn repository. */ }
-  const branch = (await runGit(cwd, ["branch", "--show-current"])).trim();
-  const baseRef = options.baseRef ?? (headCommit ? "HEAD" : "UNBORN");
-  const baseCommit = headCommit || options.baseRef
-    ? (await runGit(cwd, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`])).trim()
-    : (await runGit(cwd, ["hash-object", "-t", "tree", "--stdin"])).trim();
-  const args = ["--no-ext-diff", "--no-textconv", "--relative", "--find-renames", baseCommit, ...scope];
-  const statusOutput = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all", ...scope]);
-  const changes = parseNames(await runGit(cwd, ["diff", "--name-status", "-z", ...args]));
+  const { args, changes, warnings, baseRef, headRef, baseCommit, headCommit, fingerprint } = await inspectWorkspace(cwd, options.baseRef);
   const stats = parseNumstat(await runGit(cwd, ["diff", "--numstat", "-z", ...args]));
-  const worktree = parseStatus(statusOutput, prefix);
-  for (const [path, value] of worktree) if (value.status === "untracked") changes.set(path, value);
   const files: GitFile[] = [...changes].sort(([a], [b]) => a.localeCompare(b)).map(([path, value]) => ({ path, ...value, ...(stats.get(path) ?? { additions: 0, deletions: 0 }) }));
-  const hash = createHash("sha256").update(headCommit ?? "UNBORN").update(statusOutput)
-    .update(baseCommit).update(await runGit(cwd, ["diff", "--raw", "-z", ...args]));
-  // Stream file contents instead of buffering a potentially enormous binary diff.
-  for (const name of [...new Set([...files.map((file) => file.path), ...worktree.keys()])].sort()) {
-    const path = join(cwd, name);
-    hash.update(`\0${name}\0`);
-    const details = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (!details) { hash.update("deleted"); continue; }
-    if (details.isSymbolicLink()) hash.update(await readlink(path));
-    else if (details.isFile()) for await (const chunk of createReadStream(path)) hash.update(chunk);
-  }
   // Patch capture is opt-in: fingerprint-only checks remain cheap and unchanged.
   if (options.includeDiff) {
     for (const [index, file] of files.entries()) {
@@ -130,8 +58,8 @@ export async function collectGitChange(cwd: string, options: CollectGitOptions =
     }
   }
   return {
-    baseRef, headRef: branch || (headCommit ? "DETACHED" : "UNBORN"),
-    baseCommit, ...(headCommit ? { headCommit } : {}), fingerprint: hash.digest("hex"), files,
+    baseRef, headRef, baseCommit, ...(headCommit ? { headCommit } : {}), fingerprint, files,
+    ...(warnings.length ? { captureWarnings: warnings } : {}),
     summary: { changedFiles: files.length, additions: files.reduce((sum, f) => sum + f.additions, 0), deletions: files.reduce((sum, f) => sum + f.deletions, 0) },
   };
 }

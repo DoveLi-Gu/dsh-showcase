@@ -10,7 +10,7 @@ export const SKILL_VERSION = "1.0.0";
 
 export async function buildSkill(destination = join(ROOT, "output", "skills")) {
   const directory = join(destination, "dsh-showcase");
-  await mkdir(join(directory, "scripts", "assets"), { recursive: true });
+  await mkdir(join(directory, "scripts"), { recursive: true });
   const sources = ["SKILL.md", "references/evidence.md", "agents/openai.yaml"];
   for (const name of sources) {
     await mkdir(dirname(join(directory, name)), { recursive: true });
@@ -19,7 +19,6 @@ export async function buildSkill(destination = join(ROOT, "output", "skills")) {
   for (const name of ["LICENSE", "CHARACTER_ASSET_NOTICE.md", "THIRD_PARTY_NOTICES.md"]) {
     await cp(join(ROOT, name), join(directory, name));
   }
-  await cp(join(ROOT, "plugin", "assets", "dijiang-survey-surface.webp"), join(directory, "scripts", "assets", "dijiang-survey-surface.webp"));
   const zodLicense = await readFile(join(ROOT, "node_modules", "zod", "LICENSE"), "utf8");
   await writeFile(join(directory, "DEPENDENCY_LICENSES.txt"), `Bundled dependency: Zod\nhttps://github.com/colinhacks/zod\n\n${zodLicense}`, "utf8");
   const bundle = await rolldown({
@@ -35,9 +34,9 @@ export async function buildSkill(destination = join(ROOT, "output", "skills")) {
   }
   const entries = {};
   // Never include unrelated files left in a previously generated directory.
-  const releaseFiles = [...sources, "LICENSE", "CHARACTER_ASSET_NOTICE.md", "THIRD_PARTY_NOTICES.md", "DEPENDENCY_LICENSES.txt", "scripts/showcase.mjs", "scripts/assets/dijiang-survey-surface.webp"];
+  const releaseFiles = [...sources, "LICENSE", "CHARACTER_ASSET_NOTICE.md", "THIRD_PARTY_NOTICES.md", "DEPENDENCY_LICENSES.txt", "scripts/showcase.mjs"];
   for (const name of releaseFiles.sort((a, b) => a.localeCompare(b))) {
-    entries[`dsh-showcase/${name}`] = [await readFile(join(directory, name)), { mtime: new Date("2026-10-17T00:00:00Z") }];
+    entries[`dsh-showcase/${name}`] = [await readFile(join(directory, name)), { mtime: new Date(2026, 9, 17) }];
   }
   const zipPath = join(destination, `dsh-showcase-skill-${SKILL_VERSION}.zip`);
   const zip = zipSync(entries, { level: 9 });

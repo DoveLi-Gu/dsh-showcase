@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { capture, init, readConfig } from "../cli/commands";
 import { reportSchema } from "../core/report-schema";
 import { generateLayoutSummary } from "../../plugin/layout-summary.js";
-import { atomicProjectWrite, parseJson, projectFile, readBoundedFile, withProjectLock } from "../../plugin/project-io.js";
+import { parseJson, projectFile, readBoundedFile } from "../../plugin/project-io.js";
 
 const SOURCE = "https://github.com/DoveLi-Gu/dsh-showcase";
 const HELP = `DSH Showcase Skill (free, local, no DSH server required)
@@ -23,19 +23,6 @@ function print(value: unknown) {
 
 async function loadReport(project: string) {
   return reportSchema.parse(parseJson(await readBoundedFile(await projectFile(project, ".showcase/report.json"), 2 * 1024 * 1024)));
-}
-
-async function addSource(project: string, markdownPath: string, htmlPath?: string) {
-  // Reacquire the project lock after the renderer's own transaction has finished.
-  await withProjectLock(project, async () => {
-    const markdown = (await readBoundedFile(await projectFile(project, markdownPath), 8 * 1024 * 1024)).toString("utf8");
-    await atomicProjectWrite(project, markdownPath, `${markdown}\n---\nGenerated locally with [DSH Showcase](${SOURCE}) · Free and open source.\n`);
-    if (htmlPath) {
-      const html = (await readBoundedFile(await projectFile(project, htmlPath), 32 * 1024 * 1024)).toString("utf8");
-      const footer = `<footer style="padding:16px;text-align:center;font:12px Arial,sans-serif"><a href="${SOURCE}" target="_blank" rel="noopener noreferrer">DSH Showcase · Free and open source</a></footer>`;
-      await atomicProjectWrite(project, htmlPath, html.replace(/<\/body>/i, `${footer}</body>`));
-    }
-  });
 }
 
 export async function main(args = process.argv.slice(2)) {
@@ -72,11 +59,10 @@ export async function main(args = process.argv.slice(2)) {
   } else {
     const themes = { dijiang: "frontier-signal", "frontier-signal": "frontier-signal", fish: "blue-big-fish", "blue-big-fish": "blue-big-fish" } as const;
     const theme = themes[(values.theme ?? "dijiang") as keyof typeof themes];
-    if (!theme) throw new Error("Unknown theme. Use dijiang or fish.");
+    if (!Object.hasOwn(themes, values.theme ?? "dijiang")) throw new Error("Unknown theme. Use dijiang or fish.");
     const locale = values.locale ?? "en";
     if (locale !== "en" && locale !== "zh-CN") throw new Error("Unknown locale. Use en or zh-CN.");
-    const result = await generateLayoutSummary({ projectPath: project, theme, locale, generatePoster: true });
-    await addSource(project, result.outputPath, result.posterPath);
+    const result = await generateLayoutSummary({ projectPath: project, theme, locale, generatePoster: true, includeSkillCredit: true });
     print({ ...result, note: "Read the final Markdown status. Successful rendering is not a claim that tests or visual checks passed.", source: SOURCE });
   }
 }

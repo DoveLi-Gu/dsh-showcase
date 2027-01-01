@@ -25,6 +25,7 @@ const outputSchema = {
   additionalProperties: false,
   properties: {
     locale: { type: "string", enum: ["zh-CN", "en"], required: true },
+    taskStatus: { type: "string", enum: ["completed", "partial", "failed"], description: "Evidence verdict after receipt and freshness checks." },
     outputPath: { type: "string", description: "Project-relative path to the generated Markdown file.", required: true },
     posterPath: { type: "string", description: "Project-relative path to the self-contained evidence poster when generated." },
     posterGenerated: { type: "boolean", description: "Whether this call wrote a self-contained HTML poster.", required: true },
@@ -47,7 +48,9 @@ export function apply(ctx, config = {}) {
     theme: readConfigValue(entry.theme, "frontier-signal"),
     generatePoster: readConfigValue(entry.generatePoster, false),
   };
-  const legacySettings = typeof ctx.settings?.register === "function";
+  // Mixed hosts expose both APIs. Re-registering the namespace forks the
+  // form's read/write revisions, leaving a stale selection after a save.
+  const legacySettings = typeof ctx.settings?.describe !== "function" && typeof ctx.settings?.register === "function";
   let legacyRegistrationError;
   let legacy;
   if (legacySettings) {
@@ -83,7 +86,7 @@ export function apply(ctx, config = {}) {
   };
   ctx.tools.register(defineTool({
     name: "showcase_layout_summary",
-    description: "Generate a local Markdown layout summary from the current .showcase/report.json checkpoint. For visual UI projects, call it once after responsive captures are ready; for non-visual projects, call it after the report and tests are ready. Partial or failed reports are valid review checkpoints, but do not call after every code edit, status check, or intermediate tweak. Markdown is the lightweight default; generate an HTML poster only when the plugin setting allows it or the user explicitly requests a poster for this call. Reads only project files, writes only inside the project, and never uploads content.",
+    description: "Generate a local Markdown layout summary from the current .showcase/report.json checkpoint. For visual UI projects, call it once after responsive captures are ready; for non-visual projects, call it after the report and tests are ready. Partial or failed reports are valid review checkpoints, but do not call after every code edit, status check, or intermediate tweak. Markdown is the lightweight default; generate an HTML poster only when the plugin setting allows it or the user explicitly requests a poster for this call. Checks local Git state without rerunning tests, writes only inside the project, and never uploads content.",
     parameters: {
       projectPath: { type: "string", description: "Absolute or relative path to the project root.", required: true },
       reportPath: { type: "string", description: "Optional project-relative report path. Defaults to .showcase/report.json." },
@@ -100,8 +103,12 @@ export function apply(ctx, config = {}) {
         const english = value.locale === "en";
         const labels = english ? { heading: "Local layout artifacts generated", markdown: "Markdown", poster: "Poster", posterDisabled: "Not generated for this call", freshness: "Freshness warnings", sections: "Sections", theme: "Theme", stages: "Stages", breakpoints: "Breakpoints", tests: "Tests", redactions: "redactions" } : { heading: "本地布局产物已生成", markdown: "Markdown", poster: "海报", posterDisabled: "本次未生成", freshness: "时效警告", sections: "区段", theme: "风格", stages: "阶段", breakpoints: "断点", tests: "测试", redactions: "已脱敏" };
         const punctuation = english ? "." : "。";
+        const verdicts = english
+          ? { completed: "VERIFIED", partial: "NEEDS REVIEW", failed: "FAILED" }
+          : { completed: "已验证", partial: "需要复核", failed: "执行失败" };
+        const verdict = value.taskStatus ? `\n${english ? "Status" : "状态"}: ${verdicts[value.taskStatus]}` : "";
         const poster = value.posterGenerated ? value.posterPath : labels.posterDisabled;
-        return [{ type: "text", text: `${labels.heading}${punctuation}\n${labels.markdown}: ${value.outputPath}\n${labels.poster}: ${poster}\n${labels.freshness}: ${value.freshnessWarnings.length}${punctuation}\n${labels.sections}: ${value.sections.join(", ")}\n${labels.theme}: ${value.theme}\n${labels.stages}: ${value.stages.join(", ")}\n${labels.breakpoints}: ${value.breakpoints.join(", ")}\n${labels.tests}: ${value.testCount}; ${labels.redactions}: ${value.redactionCount}${punctuation}` }];
+        return [{ type: "text", text: `${labels.heading}${punctuation}${verdict}\n${labels.markdown}: ${value.outputPath}\n${labels.poster}: ${poster}\n${labels.freshness}: ${value.freshnessWarnings.length}${punctuation}\n${labels.sections}: ${value.sections.join(", ")}\n${labels.theme}: ${value.theme}\n${labels.stages}: ${value.stages.join(", ")}\n${labels.breakpoints}: ${value.breakpoints.join(", ")}\n${labels.tests}: ${value.testCount}; ${labels.redactions}: ${value.redactionCount}${punctuation}` }];
       },
     },
     async execute({ projectPath, reportPath, outputPath, posterPath, appPath, cssPath, locale, generatePoster: requestedGeneratePoster }, exec) {
@@ -109,9 +116,14 @@ export function apply(ctx, config = {}) {
         throw new Error("generatePoster must be a boolean.");
       }
       const current = readSettings();
-      const sessionRoot = exec?.agent?.session?.meta?.cwd;
       if (!isAbsolute(projectPath)) {
-        if (!sessionRoot) throw new Error("Relative projectPath requires a session workspace. Provide an absolute projectPath.");
+        const session = exec?.agent?.session;
+        const workspace = session && ctx.get?.("workingDirectory");
+        if (workspace?.host?.(session)) throw new Error("The session workspace is remote. Provide an absolute local projectPath.");
+        const sessionRoot = workspace?.get?.(session) ?? session?.header?.cwd ?? session?.meta?.cwd;
+        if (typeof sessionRoot !== "string" || !isAbsolute(sessionRoot)) {
+          throw new Error("Relative projectPath requires a session workspace. Provide an absolute projectPath.");
+        }
         projectPath = resolve(sessionRoot, projectPath);
       }
       const shouldGeneratePoster = typeof requestedGeneratePoster === "boolean" ? requestedGeneratePoster : current.generatePoster;

@@ -51,9 +51,10 @@ describe("portable free Skill", () => {
   it("ships only portable resources, licenses and bundled Node-built-in imports", async () => {
     expect(Object.keys(archive)).toEqual(expect.arrayContaining([
       "dsh-showcase/SKILL.md", "dsh-showcase/scripts/showcase.mjs",
-      "dsh-showcase/scripts/assets/dijiang-survey-surface.webp", "dsh-showcase/LICENSE",
+      "dsh-showcase/LICENSE",
       "dsh-showcase/THIRD_PARTY_NOTICES.md", "dsh-showcase/DEPENDENCY_LICENSES.txt",
     ]));
+    expect(Object.keys(archive)).not.toContain("dsh-showcase/scripts/assets/dijiang-survey-surface.webp");
     expect(Object.keys(archive).every((name) => !name.includes("..") && !name.includes("node_modules/") && !name.startsWith("/"))).toBe(true);
     const source = await readFile(cli, "utf8");
     const imports = [...source.matchAll(/^import .* from ["']([^"']+)["'];/gm)].map((match) => match[1]);
@@ -81,6 +82,7 @@ describe("portable free Skill", () => {
     expect((await run(["init", "--project", path])).code).toBe(1);
     expect((await run(["capture", "--project", path, "--run-tests", "--unknown"])).code).toBe(1);
     expect((await run(["render", "--project", path, "--theme", "bad"])).code).toBe(1);
+    expect((await run(["render", "--project", path, "--theme", "constructor"])).code).toBe(1);
     expect(await readFile(join(path, ".showcase", "config.json"), "utf8")).toBe(config);
   });
 
@@ -94,6 +96,7 @@ describe("portable free Skill", () => {
       const result = await run(["render", "--project", path, "--theme", theme, "--locale", "en"]);
       expect(result.stderr).toBe("");
       expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout).taskStatus).toBe("completed");
       const html = await readFile(join(path, ".showcase", "layout-poster.html"), "utf8");
       expect(html).toContain("Verify the real sample backend.");
       expect(html).toContain("https://github.com/DoveLi-Gu/dsh-showcase");
@@ -103,6 +106,11 @@ describe("portable free Skill", () => {
     }
     const summary = await readFile(join(path, ".showcase", "layout-summary.md"), "utf8");
     expect(summary).toContain("Generated locally with [DSH Showcase]");
+    await writeFile(join(path, "new-source.txt"), "changed after capture");
+    const stale = await run(["render", "--project", path, "--theme", "fish"]);
+    expect(stale.code).toBe(0);
+    expect(JSON.parse(stale.stdout).taskStatus).toBe("partial");
+    expect(JSON.parse(stale.stdout).freshnessWarnings.join(" ")).toContain("Workspace or branch changed");
   });
 
   it("keeps failing receipts and still renders a failed report", async () => {

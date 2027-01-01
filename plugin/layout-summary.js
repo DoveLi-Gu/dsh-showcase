@@ -1,15 +1,16 @@
 import { mkdir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createStyledPosterHtml } from "./poster-html.js";
-import { findComparisonPair, sanitizeReportExport } from "./report-content.js";
+import { findComparisonPair, relativeReportPath } from "./report-content.js";
 import { formatReportIssues, reportSchema } from "./report-schema.js";
 import { withProjectLock, readBoundedFile, parseJson } from "./project-io.js";
+import { workspaceState } from "./git-workspace.js";
 import { redact } from "./redaction.js";
 
 const DEFAULT_REPORT_PATH = ".showcase/report.json";
 const DEFAULT_OUTPUT_PATH = ".showcase/layout-summary.md";
 const DEFAULT_POSTER_PATH = ".showcase/layout-poster.html";
-const DIJIANG_SURFACE_FILENAME = "dsh-dijiang-survey.webp";
+const SKILL_SOURCE = "https://github.com/DoveLi-Gu/dsh-showcase";
 const STAGE_IDS = ["PROMPT", "BUILD", "TEST", "CAPTURE", "SHIP"];
 const STAGE_LABELS = { "zh-CN": ["提示", "构建", "测试", "捕获", "交付"], en: STAGE_IDS };
 const LOCALES = new Set(["zh-CN", "en"]);
@@ -29,6 +30,8 @@ const MAX_SOURCE_FILES = 4000;
 const MAX_SOURCE_DEPTH = 8;
 const FRESHNESS_CLOCK_SKEW_MS = 2000;
 const MAX_FRESHNESS_WARNINGS = 5;
+const MAX_POSTER_RECEIPTS = 20;
+const MAX_RECEIPT_OUTPUT = 4000;
 const SOURCE_IGNORES = new Set([
   ".git",
   ".showcase",
@@ -49,6 +52,8 @@ const SOURCE_IGNORES = new Set([
 const APP_SOURCE_PRIORITY = [
   "src/App.tsx",
   "src/App.jsx",
+  "src/App.vue",
+  "src/App.svelte",
   "src/App.js",
   "src/App.ts",
   "src/main.tsx",
@@ -398,10 +403,21 @@ function safeBlock(value, maxLength = 16_000) {
   return truncateText(redact(String(value ?? "")).text, maxLength);
 }
 
+function receiptOutput(test) {
+  const output = redact(test.output).text;
+  if (output.length <= MAX_RECEIPT_OUTPUT) return { output, outputTruncated: Boolean(test.outputTruncated) };
+  const marker = "\n…\n";
+  const available = MAX_RECEIPT_OUTPUT - marker.length;
+  const head = Math.floor(available / 2);
+  const tail = available - head;
+  return {
+    output: (output.slice(0, head) + marker + output.slice(-tail)).toWellFormed(),
+    outputTruncated: true,
+  };
+}
+
 function safeRelativePath(value, maxLength = 240) {
-  const path = String(value ?? "").replace(/\\/g, "/").replace(/[\x60\r\n]+/g, "").trim();
-  if (!path || path.startsWith("/") || /^[a-z]:/i.test(path) || path === ".." || path.startsWith("../") || path.includes("/../")) return "[path omitted]";
-  return truncateText(path, maxLength);
+  return truncateText(relativeReportPath(value), maxLength);
 }
 
 function collectBreakpoints(css) {
@@ -411,7 +427,7 @@ function collectBreakpoints(css) {
 
 function collectStages(app, locale) {
   const ids = [...app.matchAll(/\{\s*id:\s*["']([A-Z]+)["']/g)].map((match) => match[1]).filter((id) => STAGE_IDS.includes(id));
-  const stages = ids.length === STAGE_IDS.length ? ids : STAGE_IDS;
+  const stages = ids.length === STAGE_IDS.length && new Set(ids).size === STAGE_IDS.length ? ids : STAGE_IDS;
   return locale === "zh-CN" ? stages.map((id) => STAGE_LABELS["zh-CN"][STAGE_IDS.indexOf(id)]) : stages;
 }
 
@@ -432,7 +448,7 @@ function projectRelativePath(projectPath, fullPath) {
 
 function normalizeScreenshotTheme(value) {
   if (value === "frontier-signal" || value === "blue-big-fish") return value;
-  if (value === "field") return "frontier-signal";
+  if (value === "field" || value === "dijiang") return "frontier-signal";
   if (value === "fish") return "blue-big-fish";
   return undefined;
 }
@@ -619,8 +635,8 @@ async function collectVerifiedScreenshots(projectPath, screenshots, locale, { em
           captureMode: shot.captureMode,
           imageWidth: info.width,
           imageHeight: info.height,
-          url: safeText(shot.url),
-          comparisonId: shot.comparisonId ? safeText(shot.comparisonId) : undefined,
+          url: shot.url,
+          comparisonId: shot.comparisonId,
         });
       }
     } catch (error) {
@@ -644,34 +660,49 @@ function formatList(items, emptyLabel) {
   return items.length ? items.map((item) => `- ${item}`).join("\n") : `- ${emptyLabel}`;
 }
 
-async function collectFreshnessWarnings(projectPath, report, sourcePaths, screenshots, locale) {
-  const generatedAt = Date.parse(String(report.generatedAt ?? ""));
-  if (!Number.isFinite(generatedAt)) return [];
+async function inspectSources(projectPath, report, sourcePaths, locale) {
+  const generatedAt = Date.parse(report.generatedAt);
+  let sourceTime = 0;
   const warnings = [];
-  const reportedFiles = Array.isArray(report.git?.files)
-    ? report.git.files.map((file) => file?.path).filter((filePath) => typeof filePath === "string")
-    : [];
-  const sourceCandidates = [...sourcePaths.filter(Boolean)];
-  for (const reportedPath of reportedFiles) {
+  const candidates = new Map(sourcePaths.filter(Boolean).map((path) => [path, undefined]));
+  for (const file of report.git.files) {
     try {
-      sourceCandidates.push(await insideProjectRealpath(projectPath, reportedPath, "Git file path"));
+      candidates.set(await insideProjectRealpath(projectPath, file.path, "Git file path"), file.status);
     } catch (error) {
       if (!(error instanceof Error && error.message.includes("must resolve inside projectPath."))) throw error;
     }
   }
-  for (const sourcePath of [...new Set(sourceCandidates)]) {
+  for (const [sourcePath, status] of candidates) {
+    let details;
     try {
-      const details = await stat(sourcePath);
-      if (details.mtimeMs > generatedAt + FRESHNESS_CLOCK_SKEW_MS) {
-        const relativePath = safeRelativePath(projectRelativePath(projectPath, sourcePath));
-        warnings.push(locale === "zh-CN"
-          ? `布局源文件 ${relativePath} 在报告生成后发生过修改，请重新采集。`
-          : `Layout source ${relativePath} changed after the report was generated; recapture evidence.`);
-      }
-      if (warnings.length >= MAX_FRESHNESS_WARNINGS) break;
+      details = await stat(sourcePath);
     } catch (error) {
       if (!isMissingSourceError(error)) throw error;
     }
+    if (details?.isFile() && status !== "deleted") sourceTime = Math.max(sourceTime, details.mtimeMs);
+    if (warnings.length >= MAX_FRESHNESS_WARNINGS) continue;
+    const relativePath = safeRelativePath(projectRelativePath(projectPath, sourcePath));
+    if (report.git.fingerprint && status && (status === "deleted" ? details?.isFile() : !details)) {
+      warnings.push(locale === "zh-CN"
+        ? `文件 ${relativePath} ${details ? "仍在项目中，但 Git 记录为已删除" : "已找不到，和 Git 记录不符"}，请重新采集。`
+        : `File ${relativePath} ${details ? "exists despite a recorded deletion" : "is missing from the project"}. Recapture evidence.`);
+    } else if (details?.isFile() && details.mtimeMs > generatedAt + FRESHNESS_CLOCK_SKEW_MS) {
+      warnings.push(locale === "zh-CN"
+        ? `布局源文件 ${relativePath} 在报告生成后发生过修改，请重新采集。`
+        : `Layout source ${relativePath} changed after the report was generated; recapture evidence.`);
+    }
+  }
+  return { sourceTime, warnings };
+}
+
+async function collectFreshnessWarnings(projectPath, report, screenshots, locale) {
+  const generatedAt = Date.parse(report.generatedAt);
+  const warnings = [];
+  const { files, summary } = report.git;
+  if (summary.changedFiles !== files.length
+    || summary.additions !== files.reduce((sum, file) => sum + file.additions, 0)
+    || summary.deletions !== files.reduce((sum, file) => sum + file.deletions, 0)) {
+    warnings.push(locale === "zh-CN" ? "Git 汇总与文件明细不一致，请重新采集。" : "Git totals disagree with the file list. Recapture evidence.");
   }
   for (const screenshot of screenshots) {
     const capturedAt = Date.parse(String(screenshot?.capturedAt ?? ""));
@@ -695,29 +726,16 @@ async function collectFreshnessWarnings(projectPath, report, sourcePaths, screen
     }
     if (warnings.length >= MAX_FRESHNESS_WARNINGS) break;
   }
-  for (const receipt of Array.isArray(report.tests) ? report.tests : []) {
-    const startedAt = Date.parse(String(receipt?.startedAt ?? ""));
-    if (Number.isFinite(startedAt) && startedAt > generatedAt + FRESHNESS_CLOCK_SKEW_MS) {
+  for (const receipt of report.tests) {
+    const startedAt = Date.parse(receipt.startedAt);
+    if (startedAt + receipt.durationMs > generatedAt + FRESHNESS_CLOCK_SKEW_MS) {
       warnings.push(locale === "zh-CN"
-        ? `测试 ${truncateText(safeText(receipt?.command), 120) || "未命名命令"} 晚于报告生成时间，请重新生成报告。`
-        : `Test ${truncateText(safeText(receipt?.command), 120) || "unnamed command"} started after the report timestamp; regenerate the report.`);
+        ? `测试 ${safeText(receipt.command, 120) || "未命名命令"} 的结束时间晚于报告生成时间，请重新生成报告。`
+        : `Test ${safeText(receipt.command, 120) || "unnamed command"} ended after the report timestamp. Regenerate the report.`);
     }
     if (warnings.length >= MAX_FRESHNESS_WARNINGS) break;
   }
   return [...new Set(warnings)].slice(0, MAX_FRESHNESS_WARNINGS);
-}
-
-async function latestSourceTime(projectPath, sourcePaths, files) {
-  let latest = 0;
-  for (const path of new Set([...sourcePaths.filter(Boolean), ...files.filter((file) => file.status !== "deleted").map((file) => file.path)])) {
-    try {
-      const details = await stat(await insideProjectRealpath(projectPath, path, "Source path"));
-      if (details.isFile()) latest = Math.max(latest, details.mtimeMs);
-    } catch (error) {
-      if (!isMissingSourceError(error) && !error.message?.includes("must resolve inside projectPath")) throw error;
-    }
-  }
-  return latest;
 }
 
 function localeText(locale) {
@@ -797,22 +815,13 @@ async function generateLockedSummary(options) {
   ]);
   const [reportPath, outputPath] = paths;
   const posterPath = generatePoster ? paths[2] : undefined;
-  const surfaceAssetPath = generatePoster && theme === "frontier-signal"
-    ? resolve(dirname(posterPath), DIJIANG_SURFACE_FILENAME)
-    : undefined;
   await assertDistinctArtifactPaths([
     ["reportPath", reportPath],
     ["outputPath", outputPath],
     ...(generatePoster ? [["posterPath", posterPath]] : []),
-    ...(surfaceAssetPath ? [["surfaceAssetPath", surfaceAssetPath]] : []),
   ]);
   assertArtifactOutputPath(projectPath, outputPath, "outputPath", MARKDOWN_EXTENSIONS);
   if (generatePoster) assertArtifactOutputPath(projectPath, posterPath, "posterPath", HTML_EXTENSIONS);
-  if (surfaceAssetPath) {
-    if (!isInside(resolve(projectPath, ".showcase"), surfaceAssetPath) || extname(surfaceAssetPath).toLowerCase() !== ".webp") {
-      throw new Error("surfaceAssetPath must resolve to a WebP file inside the project's .showcase directory.");
-    }
-  }
   const { appPath, cssPath } = await discoverLayoutSources(projectPath, options);
   let report;
 
@@ -833,18 +842,12 @@ async function generateLockedSummary(options) {
 
   let app = "";
   let css = "";
-  let posterImage = Buffer.alloc(0);
   try {
     [app, css] = await Promise.all([
       readOptionalSource(projectPath, appPath, "App source path"),
       readOptionalSource(projectPath, cssPath, "CSS source path"),
     ]);
-    // Static HTML projects often keep responsive rules in an inline <style>
-    // block. Let that source feed breakpoint detection when no .css file exists.
-    if (!css && appPath && [".html", ".htm"].includes(sourceExtension(appPath))) css = app;
-    if (generatePoster && theme !== "blue-big-fish") {
-      posterImage = await readFile(new URL("./assets/dijiang-survey-surface.webp", import.meta.url));
-    }
+    if (!css && appPath && [".html", ".htm", ".vue", ".svelte"].includes(sourceExtension(appPath))) css = app;
   } catch (error) {
     throw new Error(`Unable to read layout sources or poster asset: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -853,7 +856,7 @@ async function generateLockedSummary(options) {
   const stages = collectStages(app, locale);
   const breakpoints = collectBreakpoints(css);
   const screenshots = Array.isArray(report.screenshots) ? report.screenshots : [];
-  const sourceTime = await latestSourceTime(projectPath, [appPath, cssPath], report.git.files);
+  const { sourceTime, warnings: sourceWarnings } = await inspectSources(projectPath, report, [appPath, cssPath], locale);
   const matchingScreenshots = [];
   const isolatedScreenshots = [];
   const unclassifiedScreenshots = [];
@@ -863,9 +866,10 @@ async function generateLockedSummary(options) {
     else if (captureTheme) isolatedScreenshots.push(screenshot);
     else unclassifiedScreenshots.push(screenshot);
   }
+  const selectedScreenshots = generatePoster ? matchingScreenshots : screenshots;
   const collectedEvidence = await collectVerifiedScreenshots(
     projectPath,
-    generatePoster ? matchingScreenshots : screenshots,
+    selectedScreenshots,
     locale,
     { embed: generatePoster, generatedAt: Date.parse(report.generatedAt), sourceTime, fingerprint: report.git.fingerprint, signal: options.signal },
   );
@@ -879,9 +883,17 @@ async function generateLockedSummary(options) {
       || (appPath && VISUAL_SOURCE_EXTENSIONS.has(sourceExtension(appPath)))
       || /<(?:html|body|main|section|article|div|button|form|canvas|svg)\b|React\.createElement\s*\(|document\.(?:querySelector|getElementById|createElement)\s*\(/i.test(app),
   );
+  const workspace = await workspaceState(projectPath, report.git, options.signal);
   const freshnessWarnings = [
+    ...(workspace === "changed" ? [locale === "zh-CN"
+      ? "工作区或分支已更改，以下为上次采集的回执，请重新采集。"
+      : "Workspace or branch changed. These receipts are from the last capture. Recapture evidence."]
+      : workspace === "snapshot" ? [locale === "zh-CN"
+        ? "无法核对当前 Git 工作区，仅展示采集时的快照。"
+        : "Cannot verify the current Git workspace. Showing a capture-time snapshot only."] : []),
     ...(report.warnings ?? []).map((warning) => safeText(warning)),
-    ...await collectFreshnessWarnings(projectPath, report, [appPath, cssPath], screenshots, locale),
+    ...sourceWarnings,
+    ...await collectFreshnessWarnings(projectPath, report, selectedScreenshots, locale),
     ...invalidEvidenceViewports.map((label) => locale === "zh-CN" ? `截图证据不可用: ${label}` : `Capture evidence unavailable: ${label}`),
     ...(visualProject && !collectedEvidence.currentCaptureCount ? [locale === "zh-CN" ? "尚无有效的改版后整屏截图，视觉验收未完成。" : "No valid after viewport capture; visual acceptance is incomplete."] : []),
   ].slice(0, MAX_FRESHNESS_WARNINGS);
@@ -912,14 +924,17 @@ async function generateLockedSummary(options) {
     diffTruncated: Boolean(file.diffTruncated || (file.diff?.length ?? 0) > 16_000),
     diffUnavailable: file.diffUnavailable,
   }));
-  const testReceipts = tests.slice(0, 20).map((test) => ({
+  const priority = { failed: 0, skipped: 1, passed: 2 };
+  const selectedTests = tests.length > MAX_POSTER_RECEIPTS
+    ? [...tests].sort((a, b) => priority[a.status] - priority[b.status]).slice(0, MAX_POSTER_RECEIPTS)
+    : tests;
+  const testReceipts = selectedTests.map((test) => ({
     command: truncateText(safeText(test.command), 240),
     duration: durationLabel(test.durationMs),
     exitCode: Number(test.exitCode) || 0,
     status: safeText(test.status),
     statusLabel: statusLabel(test.status, locale),
-    output: safeBlock(test.output, 4000),
-    outputTruncated: Boolean(test.outputTruncated || test.output.length > 4000),
+    ...receiptOutput(test),
   }));
   const changes = files.map((file) => `\`${safeRelativePath(file.path)}\` (${statusLabel(file.status, locale)}, +${Number(file.additions) || 0} / -${Number(file.deletions) || 0})`);
   const receipts = tests.map((test) => `\`${truncateText(safeText(test.command), 240)}\` (${statusLabel(test.status, locale)}, ${text.exit} ${Number(test.exitCode) || 0})`);
@@ -971,12 +986,12 @@ async function generateLockedSummary(options) {
     "",
   ].join("\n");
 
-  const sanitizedMarkdown = markdown.replaceAll(projectPath, "[PATH OMITTED]");
+  const credit = options.includeSkillCredit === true;
+  const sanitizedMarkdown = markdown.replaceAll(projectPath, "[PATH OMITTED]")
+    + (credit ? `\n---\nGenerated locally with [DSH Showcase](${SKILL_SOURCE}) · Free and open source.\n` : "");
   let sanitizedPoster;
   if (generatePoster) {
     const posterHtml = createStyledPosterHtml({
-      image: posterImage.toString("base64"),
-      surfaceImage: surfaceAssetPath ? `./${DIJIANG_SURFACE_FILENAME}` : "",
       projectName,
       generatedAt: safeText(report.generatedAt),
       task: taskText,
@@ -989,8 +1004,8 @@ async function generateLockedSummary(options) {
       durationMs: report.task.durationMs,
       additions: report.git.summary.additions,
       deletions: report.git.summary.deletions,
-      reportData: sanitizeReportExport({ ...report, task: { ...report.task, status: taskStatus.key }, tests, warnings: freshnessWarnings,
-        evidenceReview: { theme, matched: evidenceViewports, excluded: invalidEvidenceViewports } }),
+      reportData: { ...report, screenshots: screenshots.map(shot => ({ ...shot, theme: screenshotTheme(shot) })), task: { ...report.task, status: taskStatus.key }, tests, warnings: freshnessWarnings,
+        evidenceReview: { theme, matched: evidenceViewports, excluded: invalidEvidenceViewports } },
       summaryMarkdown: sanitizedMarkdown,
       // Keep the filtered poster set available to the renderer as the source of
       // truth; legacy fields remain populated for callers that already consume
@@ -1020,10 +1035,13 @@ async function generateLockedSummary(options) {
       theme,
     });
     sanitizedPoster = posterHtml.replaceAll(projectPath, "[PATH OMITTED]");
+    if (credit) {
+      const footer = `<footer style="padding:16px;text-align:center;font:12px Arial,sans-serif"><a style="color:inherit" href="${SKILL_SOURCE}" target="_blank" rel="noopener noreferrer">DSH Showcase · Free and open source</a></footer>`;
+      sanitizedPoster = sanitizedPoster.replace("</body>", () => footer + "</body>");
+    }
   }
   options.signal?.throwIfAborted();
   await writeArtifactFiles([
-    ...(surfaceAssetPath ? [{ path: surfaceAssetPath, content: posterImage }] : []),
     ...(generatePoster ? [{ path: posterPath, content: sanitizedPoster }] : []),
     { path: outputPath, content: sanitizedMarkdown },
   ]);
@@ -1031,6 +1049,7 @@ async function generateLockedSummary(options) {
     locale,
     outputPath: projectRelativePath(projectPath, outputPath),
     ...(generatePoster ? { posterPath: projectRelativePath(projectPath, posterPath) } : {}),
+    taskStatus: taskStatus.key,
     posterGenerated: generatePoster,
     sections,
     theme: selectedTheme,

@@ -16,30 +16,32 @@ dsh-showcase 提供 **DSH 插件**和**免费通用 Skill** 两种入口。它�
 
 ## 先看效果
 
-这是一个 **DSH 插件 + 本地采集 CLI**，不是只展示截图的主题包。插件负责把证据整理成摘要和海报；CLI 负责在任意目标项目中采集 Git 与测试回执。
+**[v0.1.9 更新公告](docs/RELEASE_v0.1.9_ZH.md)** · [npm 安装页](https://www.npmjs.com/package/dsh-showcase/v/0.1.9)
 
-以下图片于 **2026-10-17** 从当前界面源码重新采集。**v0.1.8 包含这批双主题界面、鲸鱼娘互动和导出修复**；安装或升级使用 `dsh plugin --profile web add dsh-showcase@0.1.8`，重新加载插件并生成新报告即可生效。更新内容见 [v0.1.8 发布公告](docs/RELEASE_v0.1.8_ZH.md)。截图中的“演示状态：待复核”仅标识演示报告，不代表插件开发进度；正式使用时仍按真实任务结果显示。
+同一份交付报告，两种阅读方式。点击文件查看保留的 Diff，展开测试回执查看命令输出，还可以在长报告里搜索文件或只看失败的测试。
+
+以下截图来自 v0.1.9 的演示报告。“演示状态：待复核”仅用于示例，实际报告会根据目标项目的证据判定结果。
 
 <details>
 <summary>终末地帝江号（机械工业 / 等高线 / 黄黑校准）</summary>
 
-<p><img src="docs/assets/dijiang-desktop-latest.png" alt="终末地帝江号当前桌面首屏，1000 x 900" width="680"></p>
-<p><img src="docs/assets/dijiang-mobile-latest.png" alt="终末地帝江号当前移动端首屏，455 x 1024" width="220"></p>
+<p><img src="docs/assets/dijiang-desktop-latest.png" alt="帝江号桌面首屏，机械总控和三条证据线路，1000 × 900" width="680"></p>
+<p><img src="docs/assets/dijiang-mobile-latest.png" alt="帝江号手机首屏，底部阶段导航，390 × 844" width="220"></p>
 
 [查看终末地完整页面](docs/assets/dijiang-full-latest.png)
 
-终末地主题采用深色工业首屏与浅色证据正文，搭配大字标题、信号黄、等高线和细分隔线。阶段导航在桌面位于左侧，在手机移至顶部；变更档案、验证回执和界面截图按阅读顺序展开。深色加载页以旋转仪表和信号色横向扫幕进入报告。右上角可切换明暗、谷地黄 / 武陵青、动效及背景帧率上限。这些是社区主题设计，预览中的演示数据不代表目标项目已通过验证。
+把鼠标移到总控节点上，或用 Tab 聚焦，连线会亮起。点击节点直达改动文件、验证回执或界面截图。阶段导航位于桌面左侧和手机底部。右上角可切换明暗、谷地黄与武陵青，调整动效和背景帧率。
 </details>
 
 <details>
 <summary>蓝色大肥鱼（Q 版鲸鱼娘 / 任务联动 / 蓝白黄）</summary>
 
-<p><img src="docs/assets/blue-big-fish-desktop-latest.png" alt="蓝色大肥鱼桌面 1K 预览，1000 x 900" width="680"></p>
-<p><img src="docs/assets/blue-big-fish-mobile-latest.png" alt="蓝色大肥鱼移动端 1K 预览，455 x 1024" width="220"></p>
+<p><img src="docs/assets/blue-big-fish-desktop-latest.png" alt="蓝色大肥鱼桌面首屏，鲸鱼娘与交付潮线，1000 × 900" width="680"></p>
+<p><img src="docs/assets/blue-big-fish-mobile-latest.png" alt="蓝色大肥鱼手机首屏，任务统计与鲸鱼娘，390 × 844" width="220"></p>
 
 [查看蓝色大肥鱼完整页面](docs/assets/blue-big-fish-full-latest.png)
 
-鲸鱼娘与任务说明、状态和统计融在同一条内容带里：完成时抬头、待复核时专注、失败时伏下。鼠标靠近任务或统计时会轻微转向并回应，点击角色可打开相关验证回执或交付产物，也支持键盘和触屏。右上角“动态回应”默认尊重系统减少动效偏好；关闭后仍保留真实状态表情。角色图片和互动脚本内嵌在 HTML 中，离线打开也可使用。
+鲸鱼娘会随任务结果切换表情和动作。悬停或聚焦统计项可查看对应提示。点击她，完成时会跳到交付产物，待复核或失败时会打开验证回执。右上角的“动效”开关默认跟随系统偏好，浏览器允许本地存储时会记住你的选择。关闭动效后仍能看到状态表情。
 </details>
 
 ## 你需要什么
@@ -65,9 +67,11 @@ dsh-showcase 提供 **DSH 插件**和**免费通用 Skill** 两种入口。它�
 
 支持前端、后端、CLI、Node.js、Python、Rust、Go、Java、库和静态 HTML 项目。
 
-终末地 HTML 还包含任务耗时、增删总量、脱敏分类明细，以及 HTML / JSON / Markdown 下载。同页同视口的 Before / After 截图可用滑块对比。JSON 是脱敏后的报告数据，不包含图片二进制；HTML 内嵌图片，可以离线查看和操作。
+两套主题都提供任务耗时、增删总量、脱敏明细和 HTML、JSON、Markdown 下载。符合条件的同页同视口截图可用滑块对比。JSON 保留脱敏后的报告数据，图片内嵌在 HTML 中，可离线查看和操作。
 
-`capture` 会为前 20 个变更文件尝试采集文本 Diff，每份最多保留 16,000 个字符并标注截断。二进制、未跟踪、超大或无法读取的文件只保留明确的缺失说明；旧报告没有 Diff 时不会生成假差异。补丁仍需人工复核后再对外分享。
+**长报告检索**　文件或测试回执达到 6 条时，对应清单会显示搜索框，每页 8 条。输入文件名、重命名前后的路径或测试命令即可查找，点「只看失败」可集中查看失败日志。两套主题都支持离线检索，筛选不会删减导出的记录。
+
+`capture` 会为前 20 个变更文件尝试采集文本 Diff，每份最多保留 16,000 个字符并标注截断。二进制、未跟踪、超大或无法读取的文件只保留明确的缺失说明。旧报告没有 Diff 时不会生成假差异。补丁仍需人工复核后再对外分享。
 
 工作流只有一条：
 
@@ -87,7 +91,7 @@ dsh-showcase 提供 **DSH 插件**和**免费通用 Skill** 两种入口。它�
 
 Skill 会先展示测试计划，经确认在任务授权范围内再采集；失败测试仍可生成报告。输出在目标项目的 `.showcase/`，两种主题均可选。报告不会自动上传，分享前仍需人工检查敏感信息。
 
-[查看 Skill 源码与使用流程](skills/dsh-showcase/SKILL.md) · [证据配置与状态规则](skills/dsh-showcase/references/evidence.md)。Skill 使用独立版本号 `1.0.0`，当前复用插件 `0.1.8` 引擎，不改变 npm 插件版本。
+[查看 Skill 源码与使用流程](skills/dsh-showcase/SKILL.md) · [证据配置与状态规则](skills/dsh-showcase/references/evidence.md)。已发布的 Skill v1.0.0 ZIP 使用 0.1.8 引擎，升级 npm 插件不会更改已安装的独立 Skill。
 
 源码开发者可执行 `npm ci` 和 `npm run skill:build`，在 `output/skills/` 得到完整 ZIP 与校验文件。仓库中的 `skills/dsh-showcase/` 是说明源文件，运行脚本由构建步骤生成；直接使用请下载发行 ZIP。
 
@@ -99,8 +103,10 @@ Skill 会先展示测试计划，经确认在任务授权范围内再采集；�
 插件运行时已发布到 npm。推荐优先使用 npm 安装插件；如果需要运行采集 CLI 或参与开发，再从 GitHub 源码安装完整仓库。
 
 ~~~powershell
-dsh plugin --profile web add dsh-showcase
+dsh plugin --profile web add dsh-showcase@0.1.9
 ~~~
+
+重新加载插件后，在目标项目重新运行 `showcase_layout_summary`。已保存的 HTML 会保留原来的界面。旧报告缺少 Git 指纹时，先重新采集一次再生成报告。
 
 如果你需要同时使用采集 CLI，继续按下面的源码方式安装。仓库放在固定目录后，DSH 插件和采集 CLI 可以共用同一份代码。
 
@@ -449,7 +455,9 @@ CLI 会保留 `report.json` 中已经存在的截图记录，但不会自动启�
 
 ### 测试失败了，为什么原报告写着 completed？
 
-汇总会重新核对回执：非零退出码或失败测试优先标记失败；跳过测试、缺失视觉证据、时效警告会降为待复核。测试执行期间产生的新文件或修改会进入最终 Git 清单，并提示重新验证。
+汇总时会比对采集时和当前的 Git 分支、基线、暂存区与工作区指纹，排除 `.showcase/`。改动其他文件、缺少指纹或无法读取仓库时，原回执只作为历史快照，状态降为待复核。跳过测试、缺失必需截图和时效警告也会触发复核。非零退出码或失败测试始终优先标记失败。
+
+生成报告不会重新运行项目测试。最后一次修改代码后，请重新执行采集，再生成报告。打开离线 HTML 后，点击截图可切换原始尺寸与适应窗口，按 Esc 关闭。
 
 ### 提示输出被锁定怎么办？
 

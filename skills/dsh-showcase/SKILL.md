@@ -5,7 +5,7 @@ license: MIT; bundled illustrations have separate notices in CHARACTER_ASSET_NOT
 metadata:
   author: DoveLi-Gu
   version: "1.0.0"
-  engine-version: "0.1.8"
+  engine-version: "0.1.9"
   source: https://github.com/DoveLi-Gu/dsh-showcase
 ---
 
@@ -60,6 +60,9 @@ Check `node --version`. Do not install or upgrade tools without authorization.
 
    Use `--theme fish` for the playful blue whale-girl theme, and `--locale zh-CN`
    for Chinese. Both themes use the same evidence and status rules.
+   Rendering compares local Git state with the captured fingerprint. It does not
+   rerun tests. If the workspace changed or cannot be verified, treat the results
+   as historical and recapture only within the approved command scope.
 
 5. Read `.showcase/layout-summary.md` before the final response. Rendering may flag
    stale, missing or invalid visual evidence, even when capture's tests passed.

@@ -62,15 +62,13 @@ describe("poster material and empty-state enhancements", () => {
     expect(app).toContain('import { fishVisualCss } from "../plugin/fish-visual.js"');
     expect(app).toContain("<style>{fishVisualCss}</style>");
     expect(poster).toContain('data-theme="blue-big-fish" data-status="partial"');
-    expect(fishVisualCss).toContain("grid-template-rows:auto auto auto auto");
-    expect(fishVisualCss).toContain("grid-template-areas:'copy' 'route' 'evidence' 'footer'");
-    expect(fishVisualCss).toContain('opacity:1;mask-image:none;filter:none');
+    expect(poster).toContain('class="fish-tide"');
     expect(fishVisualCss).toMatch(/object-fit:\s*contain;/);
     expect(fishVisualCss).toMatch(/object-position:\s*50% 100%;/);
-    expect(fishVisualCss).toMatch(/animation:\s*fish-report-portrait /);
+    expect(fishVisualCss).toMatch(/animation:\s*fish-lift /);
     const dijiang = await renderPoster({ theme: "frontier-signal" });
     expect(dijiang).not.toContain(fishVisualCss);
-    expect(dijiang).not.toContain("fish-report-portrait");
+    expect(dijiang).not.toContain("fish-lift");
   });
 
   it("embeds one valid portrait URI for fallback, raw base64 and full data URIs", async () => {
@@ -91,13 +89,18 @@ describe("poster material and empty-state enhancements", () => {
     }
   });
 
-  it("keeps screenshot galleries independent of the old three-shot ordering", () => {
-    expect(fishVisualCss).toContain('~ .evidence-page .evidence-page__grid');
-    expect(fishVisualCss).toContain('grid-template-columns:repeat(2,minmax(0,1fr))');
-    expect(fishVisualCss).toContain('~ .evidence-page .evidence-page__item { grid-column:auto; }');
-    expect(fishVisualCss).toContain('width:100%;height:100%;max-height:none;object-fit:contain;');
-    expect(fishVisualCss).toContain('position:absolute;inset:0;width:100%;height:100%');
-    expect(fishVisualCss).toContain('~ .evidence-page .shot img { position:static;height:auto; }');
+  it("retains gallery order and pairs the same page without duplicating images", async () => {
+    const shots = ["after","after","after","before"].map((kind, i) => ({
+      kind, label: "View " + i, url: "http://localhost/" + (i % 3),
+      viewport: { width: 1000, height: 900 }, mimeType: "image/png",
+      image: Buffer.from("sample-" + i).toString("base64"),
+    }));
+    const html = await renderPoster({ posterScreenshots: shots });
+    expect([...html.matchAll(/<img id="fish-shot-(\d+)"/g)].map(match => match[1])).toEqual(["0", "1", "2", "3"]);
+    for (const shot of shots) expect(html.split("data:image/png;base64," + shot.image)).toHaveLength(2);
+    expect(html).toContain('data-fish-source="fish-shot-3"');
+    expect(html).toContain('data-fish-source="fish-shot-0"');
+    expect(html).not.toContain('data-fish-source="fish-shot-1"');
   });
 
   it("ships a transparent character and removes its old portrait frame", async () => {
@@ -106,7 +109,7 @@ describe("poster material and empty-state enhancements", () => {
     expect(asset.toString("ascii", 8, 12)).toBe("WEBP");
     expect(asset.toString("ascii", 12, 16)).toBe("VP8X");
     expect(asset[20] & 0x10).toBe(0x10);
-    expect(fishVisualCss).toContain('.portrait-field:after { content:none; }');
+    expect(fishVisualCss).not.toMatch(/\.portrait-field:{1,2}after/);
     expect(fishVisualCss).toContain('margin-inline:auto');
   });
 
@@ -120,11 +123,10 @@ describe("poster material and empty-state enhancements", () => {
     expect(brief).toContain('<section class="metrics"');
     expect((html.match(/<aside class="portrait-field"/g) || []).length).toBe(1);
     expect(html).not.toContain('class="fish-status-companion"');
-    expect(fishVisualCss).not.toContain("'copy portrait'");
-    expect(fishVisualCss).not.toContain("'metrics portrait'");
-    expect(fishVisualCss).toContain("grid-template-areas:'portrait message' 'portrait metrics'");
-    expect(fishVisualCss).toContain("grid-template-areas:'portrait message' 'metrics metrics'");
-    expect(fishVisualCss).toContain('grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem 1rem');
+    for (const id of ["changes", "tests", "privacy"]) {
+      expect(brief).toContain(`href="#fish-${id}" class="metric"`);
+      expect(html).toContain(`id="fish-${id}"`);
+    }
   });
 
   it("turns route labels into real, escaped report destinations", async () => {
@@ -224,6 +226,11 @@ describe("poster material and empty-state enhancements", () => {
     expect(script).toBeTruthy();
     const root = { dataset: {} as Record<string, string> };
     let removed = false;
+    let fallback: (() => void) | undefined;
+    const locked = new Set(["inert", "data-fish-loading"]);
+    expect(html).toContain("area.setAttribute('inert','')");
+    expect(html).toContain('>动效</span>');
+    expect(html.indexOf('id="fish-outputs"')).toBeGreaterThan(html.indexOf('id="fish-captures"'));
     let listener: ((event: { target: unknown }) => void) | undefined;
     let once = false;
     const node = {
@@ -231,21 +238,25 @@ describe("poster material and empty-state enhancements", () => {
       setAttribute: () => {},
       remove: () => { removed = true; },
       addEventListener: (_name: string, callback: typeof listener, options?: { once?: boolean }) => {
-        listener = callback; once = Boolean(options?.once);
+        if (_name === "animationend") { listener = callback; once = Boolean(options?.once); }
       },
       removeEventListener: () => { listener = undefined; },
     };
     runInNewContext(script!, {
-      document: { documentElement: root, querySelector: () => node },
+      document: { documentElement: root, querySelector: () => node, querySelectorAll: () => [{ removeAttribute: (key: string) => locked.delete(key) }] },
       getComputedStyle: () => ({ animationDuration: "2.8s", animationDelay: "0s" }),
-      setTimeout: () => {},
+      setTimeout: (fn: () => void) => { fallback = fn; },
     });
     listener?.({ target: {} });
+    expect(locked.has("inert")).toBe(true);
     if (once) listener = undefined;
     expect(removed).toBe(false);
     listener?.({ target: node });
     expect(removed).toBe(true);
     expect(root.dataset.loaderReady).toBe("true");
+    expect(locked.size).toBe(0);
+    fallback?.();
+    expect(locked.size).toBe(0);
   });
 
   it("gives the Dijiang loader a scoped industrial boot sequence", async () => {
@@ -271,19 +282,17 @@ describe("poster material and empty-state enhancements", () => {
     expect(fish).not.toContain("dijiang-loader-sweep-rotate");
   });
 
-  it("scopes liquid glass to key fish-theme evidence surfaces with fallbacks", async () => {
-    const poster = await renderPoster();
-
-    expect(poster).toContain("@supports ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px)))");
-    expect(poster).toContain("@supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px)))");
-    expect(poster).toContain(".metric{-webkit-backdrop-filter:blur(12px) saturate(1.16);backdrop-filter:blur(12px) saturate(1.16)");
-    expect(poster).toContain(".delivery-manifest{-webkit-backdrop-filter:blur(14px) saturate(1.18);backdrop-filter:blur(14px) saturate(1.18)");
-    expect(poster).toContain(".evidence-page .shot{-webkit-backdrop-filter:blur(10px) saturate(1.12);backdrop-filter:blur(10px) saturate(1.12)");
-    expect(poster).toContain("@media(max-width:56.249rem){.metric,.delivery-manifest,.evidence-page .shot,.evidence-page__guard{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}");
-    expect(poster).toContain("@media(hover:hover) and (pointer:fine)");
-    expect(poster).not.toContain(".manifest-block{-webkit-backdrop-filter");
-    expect(poster).not.toContain(".manifest-output{-webkit-backdrop-filter");
-    expect(poster).not.toContain(".portrait-field{-webkit-backdrop-filter");
+  it("links each listed file to its own diff even when the paths contain markup", async () => {
+    const html = await renderPoster({
+      fileCount: 2, gitState:"changed", gitFiles: [{path:"one.ts"},{path:"<two>.ts",diff:"+ second"}],
+    });
+    for (const index of [0, 1]) {
+      expect(html).toContain(`href="#fish-file-${index}"`);
+      expect(html).toContain(`id="fish-file-${index}"`);
+    }
+    expect(html).toContain("&lt;two&gt;.ts");
+    expect(html).not.toContain("<two>.ts");
+    expect(html).toContain("+ second");
   });
 
   it("keeps the Dijiang poster industrial instead of applying liquid glass", async () => {
@@ -291,7 +300,10 @@ describe("poster material and empty-state enhancements", () => {
 
     expect(poster).toContain('data-theme="frontier-signal"');
     expect(poster).toContain('class="ed-station field-readout"');
-    expect(poster).toContain("DIJIANG / LOCAL");
+    for (const target of ["changes", "tests", "captures"]) {
+      expect(poster).toContain(`href="#ed-${target}" class="ed-node"`);
+      expect(poster).toContain(`id="ed-${target}"`);
+    }
     expect(poster).toContain('data-status="partial"');
     expect(poster).toContain('data-empty-state="git-clean"');
     expect(poster).not.toContain("backdrop-filter");
@@ -416,8 +428,8 @@ describe("poster material and empty-state enhancements", () => {
       taskStatusLabel: "需要复核",
     });
 
-    expect(poster).toContain('data-metric-state="unavailable"><b>--</b><small>本地文件模式');
-    expect(poster).toContain('data-metric-state="unconfigured"><b>--</b><small>测试未配置');
+    expect(poster).toMatch(/data-metric-state="unavailable">\s*<i>.*?<\/i><span>本地文件模式<\/span><b>--<\/b>/);
+    expect(poster).toMatch(/data-metric-state="unconfigured">\s*<i>.*?<\/i><span>测试未配置<\/span><b>--<\/b>/);
     expect(poster).toContain('data-capture-state="optional"');
     expect(poster).toContain("此项目无需界面截图");
     expect(poster).toContain("@media(max-width:760px)");

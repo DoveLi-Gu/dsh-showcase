@@ -25,6 +25,15 @@ describe("runCommand", () => {
     expect(receipt.output).toHaveLength(16);
   });
 
+  it("keeps whole Unicode characters at truncated output boundaries", async () => {
+    const receipt = await runCommand(`${node} -e "process.stdout.write('x'+String.fromCodePoint(0x1F30A).repeat(12000))"`, {
+      cwd: process.cwd(),
+    });
+    expect(receipt.outputTruncated).toBe(true);
+    expect(receipt.output).toContain("🌊");
+    expect(receipt.output).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
   it("terminates the full command tree when a shell command times out", async () => {
     const startedAt = Date.now();
     const receipt = await runCommand(`${node} -e "setTimeout(() => {}, 3000)"`, {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "packageVersion": "0.1.8",
+  "packageVersion": "0.1.9",
   "screenshots": [
     {
       "id": "fish-1000",
@@ -11,12 +11,12 @@
         "width": 1000,
         "height": 900
       },
-      "url": "http://localhost:5173/?theme=fish&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=fish&capture=1",
       "imagePath": "evidence/current-preview/fish-1000x900.jpg",
-      "capturedAt": "2026-10-16T16:36:17.980Z",
+      "capturedAt": "2027-01-01T15:17:29.846Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:10134d52f2cec28618c1b975d35b73ce3beb5cb8592da93d4b9f11e742cf5798"
+      "sourceFingerprint": "css-sha256:7cb9ff07f56a5d99f93df429aefed21726aa39dc6163f66cfa6966f1301c2e9f"
     },
     {
       "id": "fish-1500",
@@ -27,12 +27,12 @@
         "width": 1500,
         "height": 1000
       },
-      "url": "http://localhost:5173/?theme=fish&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=fish&capture=1",
       "imagePath": "evidence/current-preview/fish-1500x1000.jpg",
-      "capturedAt": "2026-10-16T16:36:19.127Z",
+      "capturedAt": "2027-01-01T15:17:30.171Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:10134d52f2cec28618c1b975d35b73ce3beb5cb8592da93d4b9f11e742cf5798"
+      "sourceFingerprint": "css-sha256:7cb9ff07f56a5d99f93df429aefed21726aa39dc6163f66cfa6966f1301c2e9f"
     },
     {
       "id": "fish-2000",
@@ -43,12 +43,12 @@
         "width": 2000,
         "height": 1200
       },
-      "url": "http://localhost:5173/?theme=fish&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=fish&capture=1",
       "imagePath": "evidence/current-preview/fish-2000x1200.jpg",
-      "capturedAt": "2026-10-16T16:36:20.279Z",
+      "capturedAt": "2027-01-01T15:17:30.507Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:10134d52f2cec28618c1b975d35b73ce3beb5cb8592da93d4b9f11e742cf5798"
+      "sourceFingerprint": "css-sha256:7cb9ff07f56a5d99f93df429aefed21726aa39dc6163f66cfa6966f1301c2e9f"
     },
     {
       "id": "fish-390",
@@ -59,12 +59,12 @@
         "width": 390,
         "height": 844
       },
-      "url": "http://localhost:5173/?theme=fish&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=fish&capture=1",
       "imagePath": "evidence/current-preview/fish-390x844.jpg",
-      "capturedAt": "2026-10-16T16:36:21.347Z",
+      "capturedAt": "2027-01-01T15:17:30.838Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:10134d52f2cec28618c1b975d35b73ce3beb5cb8592da93d4b9f11e742cf5798"
+      "sourceFingerprint": "css-sha256:7cb9ff07f56a5d99f93df429aefed21726aa39dc6163f66cfa6966f1301c2e9f"
     },
     {
       "id": "dijiang-1000",
@@ -75,12 +75,12 @@
         "width": 1000,
         "height": 900
       },
-      "url": "http://localhost:5173/?theme=dijiang&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=dijiang&capture=1",
       "imagePath": "evidence/current-preview/dijiang-1000x900.jpg",
-      "capturedAt": "2026-10-16T16:36:25.090Z",
+      "capturedAt": "2027-01-01T15:17:34.214Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:1a9ff65b35b61eb6e11ea3c25eaba2fbdd95da3e04fa649d302a8ff3f2ae3558"
+      "sourceFingerprint": "css-sha256:9e01c9cd1905c0125113d55da24f20c3c58b633b96dc39867de3a5031cc06b47"
     },
     {
       "id": "dijiang-1500",
@@ -91,12 +91,12 @@
         "width": 1500,
         "height": 1000
       },
-      "url": "http://localhost:5173/?theme=dijiang&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=dijiang&capture=1",
       "imagePath": "evidence/current-preview/dijiang-1500x1000.jpg",
-      "capturedAt": "2026-10-16T16:36:26.277Z",
+      "capturedAt": "2027-01-01T15:17:34.542Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:1a9ff65b35b61eb6e11ea3c25eaba2fbdd95da3e04fa649d302a8ff3f2ae3558"
+      "sourceFingerprint": "css-sha256:9e01c9cd1905c0125113d55da24f20c3c58b633b96dc39867de3a5031cc06b47"
     },
     {
       "id": "dijiang-2000",
@@ -107,12 +107,12 @@
         "width": 2000,
         "height": 1200
       },
-      "url": "http://localhost:5173/?theme=dijiang&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=dijiang&capture=1",
       "imagePath": "evidence/current-preview/dijiang-2000x1200.jpg",
-      "capturedAt": "2026-10-16T16:36:27.494Z",
+      "capturedAt": "2027-01-01T15:17:34.879Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:1a9ff65b35b61eb6e11ea3c25eaba2fbdd95da3e04fa649d302a8ff3f2ae3558"
+      "sourceFingerprint": "css-sha256:9e01c9cd1905c0125113d55da24f20c3c58b633b96dc39867de3a5031cc06b47"
     },
     {
       "id": "dijiang-390",
@@ -123,12 +123,12 @@
         "width": 390,
         "height": 844
       },
-      "url": "http://localhost:5173/?theme=dijiang&capture=1",
+      "url": "http://127.0.0.1:14622/?theme=dijiang&capture=1",
       "imagePath": "evidence/current-preview/dijiang-390x844.jpg",
-      "capturedAt": "2026-10-16T16:36:28.612Z",
+      "capturedAt": "2027-01-01T15:17:35.201Z",
       "kind": "after",
       "captureMode": "viewport",
-      "sourceFingerprint": "css-sha256:1a9ff65b35b61eb6e11ea3c25eaba2fbdd95da3e04fa649d302a8ff3f2ae3558"
+      "sourceFingerprint": "css-sha256:9e01c9cd1905c0125113d55da24f20c3c58b633b96dc39867de3a5031cc06b47"
     }
   ]
 }

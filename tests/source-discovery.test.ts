@@ -39,6 +39,19 @@ async function createProject(name: string) {
 }
 
 describe("layout source discovery", () => {
+  it.each(["App.vue", "App.svelte"])("recognizes %s behind a TypeScript entry without a separate stylesheet", async (component) => {
+    const projectPath = await createProject("dsh-source-component-");
+    await mkdir(join(projectPath, "src"));
+    await writeFile(join(projectPath, "src/main.ts"), `import App from "./${component}";`);
+    await writeFile(join(projectPath, "src", component), "<main>App</main><style>@media(max-width: 680px) {}</style>");
+    const value = { ...report(component), generatedAt: new Date().toISOString(), tests: [{ command: "check", status: "passed", exitCode: 0 }] };
+    await writeFile(join(projectPath, ".showcase/report.json"), JSON.stringify(value));
+
+    const result = await generateLayoutSummary({ projectPath, generatePoster: false, locale: "en" });
+    expect(result.freshnessWarnings.join(" ")).toContain("visual acceptance is incomplete");
+    expect(result.breakpoints).toEqual(["max-width: 680px"]);
+  });
+
   it("uses nested ordinary Node sources instead of requiring src/App.tsx", async () => {
     const projectPath = await createProject("dsh-source-node-");
     await mkdir(join(projectPath, "web"), { recursive: true });

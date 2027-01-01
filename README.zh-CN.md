@@ -2,7 +2,7 @@
 
 `dsh-showcase` 是一个本地优先的 DSH 插件。它在任意目标项目中读取 Git 改动、测试回执和可选的响应式截图，生成中文 Markdown 摘要与自包含 HTML 交付海报。
 
-**也提供免费通用 Skill**：无需 DSH 服务，安装完整 ZIP 后仅需 Node.js 和支持终端的 Agent。下载及使用说明见 [README 的免费 Skill 章节](README.md#免费-skill无需-dsh)，源码见 [SKILL.md](skills/dsh-showcase/SKILL.md)。Skill `1.0.0` 与 npm 插件 `0.1.8` 分别维护版本。
+**免费通用 Skill** 适用于支持终端的 Agent，安装完整 ZIP 后仅需 Node.js。下载及使用说明见 [README 的免费 Skill 章节](README.md#免费-skill无需-dsh)，源码见 [SKILL.md](skills/dsh-showcase/SKILL.md)。Skill `1.0.0` 与 npm 插件 `0.1.9` 分别维护版本。
 
 完整的功能、安装、三步使用流程、截图规则、边界条件和主题预览都在主 README 中：
 
@@ -15,7 +15,7 @@
 - **终末地帝江号**：机械工业、密集等高线、科技仪表和黄黑校准色；
 - **蓝色大肥鱼**：蓝白黄内容带与 Q 版鲸鱼娘，表情随报告状态变化，支持任务/统计悬停回应及凭据跳转。
 
-v0.1.8 包含双主题界面、鲸鱼娘互动和导出修复。执行 `dsh plugin --profile web add dsh-showcase@0.1.8`，重新加载插件并生成新报告即可生效。主 README 的截图来自当前界面源码；“演示状态：待复核”只标识演示报告，正式使用仍按真实任务结果显示。详见 [发布公告](docs/RELEASE_v0.1.8_ZH.md)。
+v0.1.9 更新了帝江号的总控节点和鲸鱼娘的状态互动。两套主题的长报告都支持离线搜索、翻页和失败筛选。执行 `dsh plugin --profile web add dsh-showcase@0.1.9`，重新加载插件并生成新报告即可生效。“演示状态：待复核”仅用于示例，正式使用仍按真实任务结果显示。详见 [发布公告](docs/RELEASE_v0.1.9_ZH.md)。
 
 主题只在 DSH 插件设置里选择，目标项目不需要增加 `theme` 字段。
 

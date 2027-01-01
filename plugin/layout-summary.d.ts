@@ -1,5 +1,6 @@
 export type LayoutSummaryResult = {
   locale: "zh-CN" | "en";
+  taskStatus: "completed" | "partial" | "failed";
   outputPath: string;
   posterPath?: string;
   posterGenerated: boolean;
@@ -29,4 +30,5 @@ export function generateLayoutSummary(options: {
   theme?: "frontier-signal" | "blue-big-fish";
   /** Generate the self-contained HTML poster. Defaults to true for direct API compatibility. */
   generatePoster?: boolean;
+  includeSkillCredit?: boolean;
 }): Promise<LayoutSummaryResult>;

@@ -108,7 +108,7 @@ export async function runCommand(command: string, options: RunCommandOptions): P
         durationMs: Date.now() - startedMs,
         exitCode,
         status: exitCode === 0 ? "passed" : "failed",
-        output,
+        output: output.replace(/[\uD800-\uDFFF]/gu, ""),
         ...(outputTruncated ? { outputTruncated: true } : {}),
       });
     });

@@ -54,11 +54,15 @@ export const dijiangMotionScript = `(()=>{
   const fields=[...document.querySelectorAll('canvas.ed-contours')].map(canvas=>({canvas,buffer:document.createElement('canvas'),visible:true,width:0,height:0}));
   function prepare(field){
     const {canvas,buffer}=field,box=canvas.getBoundingClientRect();
-    const scale=Math.min(devicePixelRatio||1,1.5);field.width=Math.max(1,Math.round(box.width*scale));field.height=Math.max(1,Math.round(box.height*scale));
+    const scale=Math.min(devicePixelRatio||1,1.5,2400/Math.max(1,box.width),1600/Math.max(1,box.height));
+    const width=Math.max(1,Math.round(box.width*scale)),height=Math.max(1,Math.round(box.height*scale));
+    const color=getComputedStyle(canvas).getPropertyValue('--contour').trim();
+    if(field.width===width&&field.height===height&&field.color===color)return;
+    field.width=width;field.height=height;field.color=color;
     canvas.width=field.width;canvas.height=field.height;buffer.width=field.width+96;buffer.height=field.height+96;
     const ctx=buffer.getContext('2d');if(!ctx)return;
-    ctx.strokeStyle=getComputedStyle(canvas).getPropertyValue('--contour').trim();
-    const step=6*scale,cols=Math.ceil(buffer.width/step),rows=Math.ceil(buffer.height/step);
+    ctx.strokeStyle=color;
+    const step=Math.max(4,6*scale),cols=Math.ceil(buffer.width/step),rows=Math.ceil(buffer.height/step);
     const values=Array.from({length:rows+1},(_,j)=>Array.from({length:cols+1},(_,i)=>{
       const x=i/cols*2,y=j/rows;
       return .58*x-.72*y+.36*Math.sin(x*3.8+y*2.6)+.12*Math.cos(x*7.3-y*3.5)+.06*Math.sin(x*10.5+y*7.4);
@@ -92,11 +96,14 @@ export const dijiangMotionScript = `(()=>{
 
   const loader=document.querySelector('.loader');
   if(!loader){root.dataset.loaderReady='true';return}
-  const report=document.querySelector('.dijiang-console');report?.setAttribute('inert','');
+  const report=document.querySelectorAll('.dijiang-console,.ed-skip');report.forEach(area=>area.setAttribute('inert',''));
   root.dataset.loaderReady='false';loader.dataset.dijiangMotion=root.dataset.dijiangMotion;loader.setAttribute('aria-busy','true');
   const en=root.lang==='en',began=performance.now();let finished=false,progressFrame=0;
   function progress(now){if(finished)return;const value=Math.min(1,(now-began)/1550);loader.querySelector('[data-loader-fill]').style.transform='scaleX('+value+')';loader.querySelector('[data-loader-percent]').textContent=String(Math.round(value*100)).padStart(2,'0')+'%';loader.querySelector('[data-loader-status]').textContent=(en?['Opening local report','Preparing retained records','Preparing the display','Report available']:['打开本地报告','整理已保存记录','准备显示界面','报告可供查看'])[Math.min(3,Math.floor(value*4))];if(value<1)progressFrame=requestAnimationFrame(progress)}
-  function remove(){if(finished)return;finished=true;cancelAnimationFrame(progressFrame);loader.setAttribute('aria-busy','false');report?.removeAttribute('inert');root.dataset.loaderReady='true';fields.filter(field=>loader.contains(field.canvas)).forEach(field=>{observer?.unobserve(field.canvas);resize?.unobserve(field.canvas);field.visible=false});loader.remove();start()}
+  function remove(){if(finished)return;finished=true;cancelAnimationFrame(progressFrame);loader.setAttribute('aria-busy','false');report.forEach(area=>area.removeAttribute('inert'));root.dataset.loaderReady='true';for(const field of fields.filter(item=>loader.contains(item.canvas))){
+      observer?.unobserve(field.canvas);resize?.unobserve(field.canvas);fields.splice(fields.indexOf(field),1);
+    }
+    loader.remove();start()}
   function onExit(event){if(event.target===loader){loader.removeEventListener('animationend',onExit);remove()}}
   loader.addEventListener('animationend',onExit);progressFrame=requestAnimationFrame(progress);setTimeout(remove,prefs.motion?2900:180);
 })()`;

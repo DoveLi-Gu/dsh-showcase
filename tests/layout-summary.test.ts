@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile, utimes } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { fixtureRevision } from "./git-fixture";
 import { generateLayoutSummary } from "../plugin/layout-summary.js";
 import { solidPng } from "./png-fixture";
 
@@ -16,7 +17,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
-async function createProject() {
+async function createProject(withRevision = false) {
   const projectPath = await mkdtemp(join(tmpdir(), "dsh-showcase-layout-"));
   temporaryDirectories.push(projectPath);
   await mkdir(join(projectPath, "src"), { recursive: true });
@@ -30,7 +31,7 @@ async function createProject() {
     generatedAt: "2026-08-18T10:00:00.000Z",
     project: { name: "layout-fixture" },
     task: { id: "task-layout-fixture", goal: "汇总证据布局 token=secret-value", status: "completed", startedAt: "2026-08-18T09:00:00.000Z", completedAt: "2026-08-18T10:00:00.000Z", durationMs: 3600000 },
-    git: { baseRef: "main", headRef: "HEAD", files: [{ path: "src/App.tsx", status: "modified", additions: 4, deletions: 1 }], summary: { changedFiles: 1, additions: 4, deletions: 1 } },
+    git: { ...(withRevision ? await fixtureRevision(projectPath) : { baseRef: "main", headRef: "HEAD" }), files: [{ path: "src/App.tsx", status: "modified", additions: 4, deletions: 1 }], summary: { changedFiles: 1, additions: 4, deletions: 1 } },
     tests: [{ id: "test-layout", command: "npm test", startedAt: "2026-08-18T09:50:00.000Z", durationMs: 1200, status: "passed", exitCode: 0, output: "ok" }],
     screenshots: [{ id: "mobile-after", label: "移动端界面证据", theme: "frontier-signal", viewport: { name: "mobile", width: 390, height: 844 }, url: "http://localhost:5173/?theme=frontier-signal", imagePath: "evidence/mobile.png", capturedAt: "2026-08-18T09:55:00.000Z", kind: "after" }],
     redaction: { originalLength: 120, redactedLength: 100, totalReplacements: 2, replacements: { token: 2 } },
@@ -43,13 +44,93 @@ async function createProject() {
 
 function posterArticle(poster: string) {
   const start = poster.indexOf('<article class="poster');
-  const end = poster.indexOf("</article><section class=\"evidence-page\"", start);
-  return start >= 0 && end >= 0 ? poster.slice(start, end + "</article>".length) : poster;
+  const end = poster.indexOf('<script id="ed-export-data"', start);
+  return start >= 0 && end >= 0 ? poster.slice(start, end) : poster;
 }
 
 describe("generateLayoutSummary", () => {
-  it("writes a deterministic local Markdown summary and returns its metadata", async () => {
+  it("uses the same theme for capture validation and freshness checks", async () => {
+    const projectPath = await createProject(true);
+    const reportPath = join(projectPath, ".showcase/report.json");
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    const shot = report.screenshots[0];
+    delete shot.theme;
+    shot.url = "http://localhost/?theme=dijiang";
+    await writeFile(reportPath, fixtureJson(report));
+    const fish = await generateLayoutSummary({ projectPath, theme: "blue-big-fish", locale: "en" });
+    expect(fish.freshnessWarnings.join(" ")).toContain("visual acceptance is incomplete");
+    expect((await readFile(join(projectPath, fish.posterPath!), "utf8")).includes("data:image/png;base64,")).toBe(false);
+
+    report.screenshots.push({ ...shot, theme: "blue-big-fish", capturedAt: "2026-08-18T11:00:00.000Z" });
+    await writeFile(reportPath, fixtureJson(report));
+    const dijiang = await generateLayoutSummary({ projectPath, theme: "frontier-signal", locale: "en" });
+    expect(dijiang.freshnessWarnings).toEqual([]);
+    const combined = await generateLayoutSummary({ projectPath, generatePoster: false, locale: "en" });
+    expect(combined.freshnessWarnings.join(" ")).toContain("after the report timestamp");
+  });
+
+  it("compares current file presence to captured Git changes, even with old timestamps", async () => {
     const projectPath = await createProject();
+    const reportPath = join(projectPath, ".showcase/report.json");
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    report.git.fingerprint = "captured";
+    const options = { projectPath, generatePoster: false, locale: "en" as const };
+    await rm(join(projectPath, "src/App.tsx"));
+    await writeFile(reportPath, fixtureJson(report));
+    expect((await generateLayoutSummary(options)).freshnessWarnings.join(" ")).toContain("src/App.tsx");
+
+    report.git.files[0].status = "deleted";
+    Object.assign(report.git, await fixtureRevision(projectPath));
+    await writeFile(reportPath, fixtureJson(report));
+    expect((await generateLayoutSummary(options)).freshnessWarnings).toEqual([]);
+    await writeFile(join(projectPath, "src/App.tsx"), "restored");
+    await utimes(join(projectPath, "src/App.tsx"), new Date(0), new Date(0));
+    expect((await generateLayoutSummary(options)).freshnessWarnings.join(" ")).toContain("src/App.tsx");
+  });
+
+  it("rejects impossible receipt end times and inconsistent Git totals with clock skew tolerance", async () => {
+    const projectPath = await createProject(true);
+    const reportPath = join(projectPath, ".showcase/report.json");
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    const options = { projectPath, generatePoster: false, locale: "en" as const };
+    report.tests[0].startedAt = report.generatedAt;
+    report.tests[0].durationMs = 2000;
+    await writeFile(reportPath, fixtureJson(report));
+    expect((await generateLayoutSummary(options)).freshnessWarnings).toEqual([]);
+    report.tests[0].durationMs = 2001;
+    report.git.summary.additions += 100;
+    await writeFile(reportPath, fixtureJson(report));
+    const result = await generateLayoutSummary(options);
+    expect(result.freshnessWarnings.join(" ")).toContain("npm test");
+    expect(result.freshnessWarnings.join(" ")).toContain("Git");
+    expect(await readFile(join(projectPath, result.outputPath), "utf8")).toContain("Status: NEEDS REVIEW");
+  });
+
+  it.each(["frontier-signal", "blue-big-fish"] as const)("keeps failures, skips and diagnostic tails in capped %s HTML", async (theme) => {
+    const projectPath = await createProject();
+    const reportPath = join(projectPath, ".showcase/report.json");
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    report.screenshots[0].theme = theme;
+    const passed = report.tests[0];
+    report.tests = Array.from({ length: 20 }, (_, i) => ({ ...passed, command: "success-" + i }));
+    report.tests.push({ ...passed, status: "skipped", command: "optional-script" });
+    report.tests.push({ ...passed, exitCode: 1, command: "lint-script", output: "start-marker\n" + "x".repeat(5000) + "\nend-marker" });
+    await writeFile(reportPath, fixtureJson(report));
+    const result = await generateLayoutSummary({ projectPath, theme });
+    const document = await readFile(join(projectPath, result.posterPath!), "utf8");
+    const payload = JSON.parse(document.match(/<script id="ed-export-data" type="application\/json">([\s\S]*?)<\/script>/)![1]);
+    expect(payload.report.tests).toHaveLength(22);
+    expect(payload.report.tests[21]).toMatchObject({ command: "lint-script", status: "failed" });
+    const html = document.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+    for (const token of ["lint-script", "optional-script", "start-marker", "end-marker"]) {
+      expect(html.includes(token), token).toBe(true);
+    }
+    expect(html.includes("x".repeat(4000))).toBe(false);
+    expect(await readFile(join(projectPath, result.outputPath), "utf8")).toContain("success-19");
+  });
+
+  it("writes a deterministic local Markdown summary and returns its metadata", async () => {
+    const projectPath = await createProject(true);
     const result = await generateLayoutSummary({ projectPath });
     const markdown = await readFile(join(projectPath, result.outputPath), "utf8");
     const poster = await readFile(join(projectPath, result.posterPath!), "utf8");
@@ -88,7 +169,7 @@ describe("generateLayoutSummary", () => {
     expect(poster).not.toContain('class="bp-stage bp-stage--five"');
     expect(poster).toContain('<canvas class="ed-contours" aria-hidden="true"></canvas>');
     expect(poster).not.toContain("url('./dsh-dijiang-survey.webp')");
-    await expect(readFile(join(projectPath, ".showcase", "dsh-dijiang-survey.webp"))).resolves.toHaveLength(80_306);
+    await expect(readFile(join(projectPath, ".showcase", "dsh-dijiang-survey.webp"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(poster).toContain("querySelector('.loader')");
     expect(poster).toContain("prefers-reduced-motion");
     expect(poster).not.toContain("未捕获");
@@ -205,7 +286,7 @@ describe("generateLayoutSummary", () => {
   });
 
   it("generates explicit English Markdown and poster output", async () => {
-    const projectPath = await createProject();
+    const projectPath = await createProject(true);
     const reportPath = join(projectPath, ".showcase", "report.json");
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     report.screenshots[0].theme = "blue-big-fish";
@@ -232,68 +313,24 @@ describe("generateLayoutSummary", () => {
     expect(poster).toContain("data:image/webp;base64,");
     expect(poster).toContain("RESPONSIVE EVIDENCE");
     expect(poster).toContain("data:image/png;base64,");
-    expect(poster).toContain("@keyframes current-drift");
-    expect(poster).toContain("@keyframes evidence-scan");
     expect(poster).toContain('class="evidence-page"');
-    expect(poster).toContain("overflow-y:auto");
-    expect(poster).toContain("object-fit:contain");
     expect(poster).toContain('loading="lazy"');
-    expect(poster).not.toContain("html,body{width:100%;height:100%;overflow:hidden}");
-    expect(poster).toContain("@keyframes light-sweep");
-    expect(poster).toContain("@keyframes bubble-rise");
-    expect(poster).toContain("@media(max-height:48rem) and (min-width:56.25rem)");
-    expect(poster).toContain("@media(min-width:90rem){html{font-size:17px}}");
-    expect(poster).toContain("@media(min-width:120rem){html{font-size:18px}}");
-    expect(poster).toContain("@media(min-width:160rem){html{font-size:20px}}");
-    expect(poster).toContain("font:900 clamp(3.5rem,5.1vw,5.5rem)/1");
-    expect(poster).toContain("@keyframes route-swell");
-    expect(poster).toContain("padding:clamp(.6rem,1vh,.9rem) 0 clamp(.4rem,.8vh,.6rem)");
-    expect(poster).toContain("display:block;margin:0;padding:0;overflow:visible;background:transparent;box-shadow:none");
-    expect(poster).not.toContain("background:#e8f5ff;box-shadow:.2rem 0 0 #e8f5ff");
-    expect(poster).toContain('class="bubbles"');
-    expect(poster).toMatch(/class="loader loader--(?:fish|field)"/);
+    expect(poster).toContain('class="loader loader--fish"');
     expect(poster).toContain('class="load-progress"');
-    expect(poster).toContain('class="load-orbits"');
     expect(poster).toContain('class="load-whale"');
-    expect(poster).toContain('class="load-bubbles"');
-    expect(poster).toContain("animationend");
-    expect(poster).toContain("function fallbackDelay()");
-    expect(poster).toContain("setTimeout(remove,fallbackDelay())");
-    expect(poster).toContain('aria-busy');
-    expect(poster).toContain("load-current-soft");
-    expect(poster).toContain("load-orbit-soft");
-    expect(poster).toContain("load-bubble-soft");
-    expect(poster).toContain("load-stage-soft");
-    expect(poster).not.toContain(".loader *{animation:none!important}");
-    expect(poster).toContain('class="portrait-field"');
-    expect(poster).toContain('class="whale-school"');
-    expect(poster).toContain('class="poster-layout"');
-    expect(poster).toContain('class="current-route"');
+    expect(poster).toContain('class="fish-companion"');
+    expect(poster).toContain('data-fish-motion-toggle');
     expect(poster).toContain('class="route-evidence delivery-manifest"');
-    expect(poster).toContain('class="manifest-grid"');
-    expect(poster).toContain('class="manifest-block"');
-    expect(poster).toContain('class="manifest-output"');
-    expect(poster).toContain('class="manifest-output__path"');
-    expect(poster).toContain('class="manifest-output__label"');
-    expect(poster).toContain('class="manifest-output__meta"');
-    expect(poster).toContain("@keyframes manifest-node-pulse");
+    expect(poster).toContain('data-ed-download');
+    expect(poster).toContain('data-ed-export="json"');
+    expect(poster).toContain('data-ed-export="md"');
+    for (const id of ["summary", "changes", "tests", "captures", "outputs", "privacy"]) {
+      expect(poster).toContain(`href="#fish-${id}"`);
+      expect(poster).toContain(`id="fish-${id}"`);
+    }
     expect(poster).toContain(".showcase/report.json");
     expect(poster).toContain(".showcase/layout-summary.en.md");
     expect(poster).toContain(".showcase/layout-poster.en.html");
-    expect(poster).toContain("grid-template-areas:'copy portrait' 'route portrait' 'metrics portrait' 'evidence evidence' 'footer footer'");
-    expect(poster).toContain(".copy{grid-area:copy");
-    expect(poster).toContain(".current-route{position:relative;grid-area:route");
-    expect(poster).toContain(".metrics{grid-area:metrics");
-    expect(poster).toContain(".route-evidence{position:relative;grid-area:evidence");
-    expect(poster).toContain(".footer{grid-area:footer");
-    expect(poster).not.toContain(".copy{position:absolute");
-    expect(poster).not.toContain('class="rail"');
-    expect(poster).not.toContain('class="route-proof"');
-    expect(poster).not.toContain(".evidence-board{position:absolute");
-    expect(poster).not.toContain('class="manifest"');
-    expect(poster).not.toContain('class="portrait-wash"');
-    expect(poster).toContain("@keyframes whale-drift");
-    expect(poster).not.toContain('class="art-panel"');
     expect(poster).not.toContain("not captured");
     expect(poster).not.toContain("secret-value");
   });
@@ -308,7 +345,7 @@ describe("generateLayoutSummary", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       for (const theme of ["frontier-signal", "blue-big-fish"] as const) {
         for (const item of cases) {
-          const projectPath = await createProject();
+          const projectPath = await createProject(item.status === "completed");
           const reportPath = join(projectPath, ".showcase", "report.json");
           const report = JSON.parse(await readFile(reportPath, "utf8"));
           report.task.status = item.status;

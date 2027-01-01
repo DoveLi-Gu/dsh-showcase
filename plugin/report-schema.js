@@ -48,15 +48,15 @@ export const testReceiptSchema = z.object({
 export const screenshotEvidenceSchema = z.object({
   id: z.string().min(1).optional().default("capture"),
   label: z.string().min(1).optional().default("capture"),
-  // Accept the two legacy URL/theme aliases so reports created before the
+  // Accept legacy URL/theme aliases so reports created before the
   // settings rename can still be read and isolated safely.
-  theme: z.enum(["frontier-signal", "blue-big-fish", "field", "fish"]).optional(),
+  theme: z.enum(["frontier-signal", "blue-big-fish", "field", "dijiang", "fish"]).optional(),
   viewport: z.object({
     name: z.enum(["desktop", "tablet", "mobile"]),
     width: z.number().int().positive().max(16384),
     height: z.number().int().positive().max(16384),
   }),
-  url: z.string().url().optional().default("http://localhost/"),
+  url: z.string().url().optional(),
   imagePath: z.string().min(1),
   capturedAt: isoDate.optional().default("1970-01-01T00:00:00.000Z"),
   kind: z.enum(["after", "before"]).optional().default("after"),

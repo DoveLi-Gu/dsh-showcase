@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { collectGitChange, redact, runCommand, reportSchema } from "../src/core";
 import { capture, init } from "../src/cli/index";
+import { fixtureRevision } from "./git-fixture";
 import { generateLayoutSummary } from "../plugin/layout-summary.js";
 import { apply } from "../plugin/index.js";
 import { withProjectLock, readBoundedFile } from "../plugin/project-io.js";
@@ -134,6 +135,58 @@ describe("security and evidence regressions", () => {
     expect(await collectGitChange(cwd)).toMatchObject({ headRef: "DETACHED", headCommit: expect.stringMatching(/^[a-f0-9]{40,64}$/) });
   });
 
+  it("invalidates both themes after previously untouched files, branches or index entries change", async () => {
+    const cwd = await repository();
+    const snapshot = report();
+    snapshot.git = await collectGitChange(cwd, { baseRef: "HEAD" });
+    await save(cwd, snapshot);
+    const render = (theme: "blue-big-fish" | "frontier-signal" = "frontier-signal") =>
+      generateLayoutSummary({ projectPath: cwd, theme, locale: "en" });
+    expect((await render()).taskStatus).toBe("completed");
+    await writeFile(join(cwd, "old.txt"), "new\n");
+    await utimes(join(cwd, "old.txt"), new Date(0), new Date(0));
+    for (const theme of ["frontier-signal", "blue-big-fish"] as const) {
+      const result = await render(theme);
+      expect(result.taskStatus).toBe("partial");
+      expect(result.freshnessWarnings.join(" ")).toContain("Workspace or branch changed");
+      expect(await readFile(join(cwd, result.posterPath!), "utf8")).toContain('data-status="partial"');
+    }
+    await writeFile(join(cwd, "old.txt"), "before\n".repeat(20));
+    expect((await render()).taskStatus).toBe("completed");
+    await git(cwd, "checkout", "-qb", "other");
+    expect((await render()).taskStatus).toBe("partial");
+    snapshot.git = await collectGitChange(cwd);
+    await save(cwd, snapshot);
+    await writeFile(join(cwd, "new.txt"), "new");
+    expect((await render()).taskStatus).toBe("partial");
+    await git(cwd, "add", "new.txt");
+    snapshot.git = await collectGitChange(cwd);
+    await save(cwd, snapshot);
+    await git(cwd, "mv", "old.txt", "moved.txt");
+    expect((await render()).taskStatus).toBe("partial");
+    snapshot.git = await collectGitChange(cwd);
+    await save(cwd, snapshot);
+    await rm(join(cwd, "new.txt"));
+    expect((await render()).taskStatus).toBe("partial");
+  }, 30000);
+
+  it("labels unverifiable snapshots and never overrides a recorded failure", async () => {
+    const cwd = await project();
+    const snapshot = report();
+    await save(cwd, snapshot);
+    const render = () => generateLayoutSummary({ projectPath: cwd, generatePoster: false });
+    const old = await render();
+    expect(old.taskStatus).toBe("partial");
+    expect(old.freshnessWarnings.join(" ")).toContain("快照");
+    snapshot.git.fingerprint = "0".repeat(64);
+    snapshot.git.baseCommit = "1".repeat(40);
+    snapshot.task.status = "failed";
+    await save(cwd, snapshot);
+    const failed = await render();
+    expect(failed.taskStatus).toBe("failed");
+    expect(failed.freshnessWarnings.join(" ")).toContain("快照");
+  });
+
   it("scopes monorepo file names to the selected project", async () => {
     const cwd = await repository(); await mkdir(join(cwd, "app")); await mkdir(join(cwd, "other"));
     await writeFile(join(cwd, "app/a.txt"), "a"); await writeFile(join(cwd, "other/b.txt"), "b");
@@ -238,6 +291,7 @@ describe("security and evidence regressions", () => {
   it("labels before/after evidence and accepts DPR full-page screenshots", async () => {
     const cwd = await project(); const value = report();
     await writeFile(join(cwd, "capture.png"), solidPng(800, 2000));
+    Object.assign(value.git, await fixtureRevision(cwd));
     const capturedAt = new Date().toISOString(); value.generatedAt = capturedAt;
     value.screenshots = ["before", "after"].map((kind) => reportSchema.shape.screenshots.element.parse({
       kind, viewport: { name: "mobile", width: 400, height: 800 }, imagePath: "capture.png", capturedAt, deviceScaleFactor: 2, captureMode: "full-page",

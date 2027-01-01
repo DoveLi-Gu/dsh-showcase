@@ -1,4 +1,4 @@
-import { findComparisonPair, formatReportDuration, reportMarkdown, sanitizeReportExport, serializeInlineJson } from "./report-content.js";
+import { findComparisonPair, formatReportDuration, exportPayload, exportScript, reportIcon, captureViewerCss } from "./report-content.js";
 import { dijiangConsoleCss, dijiangRefinementCss } from "./dijiang-style.js";
 import { renderDijiangLoader, dijiangMotionScript } from "./dijiang-motion.js";
 
@@ -25,8 +25,9 @@ export function renderDijiangDocument(data, text, status, parts) {
   const tests = Array.isArray(data.testReceipts) ? data.testReceipts : [];
   const screenshots = Array.isArray(data.posterScreenshots) ? data.posterScreenshots.filter((shot) => isBase64(shot?.image) && /^image\/(png|jpeg|webp)$/.test(shot.mimeType)) : [];
   const warnings = Array.isArray(data.freshnessWarnings) ? data.freshnessWarnings : [];
-  const gitState = data.gitState ?? (files.length ? "changed" : "clean");
-  const testState = data.testState ?? (tests.length ? "configured" : "unconfigured");
+  const [changes, verification, privacyMetric] = parts.metrics;
+  const gitState = changes.state;
+  const testState = verification.state;
   const detailCopy = en ? {
     summary: "Delivery summary", duration: "Duration", delta: "Line changes", views: "Captures", diff: "Line diff",
     missing: "No line diff retained in this report.", binary: "Binary file; no text diff.", untracked: "Untracked file; not included in the Git patch.",
@@ -43,17 +44,8 @@ export function renderDijiangDocument(data, text, status, parts) {
     json: "下载 JSON", markdown: "下载 Markdown",
   };
   const redactionDetails = Array.isArray(data.redactionDetails) ? data.redactionDetails : [];
-  const exportReport = sanitizeReportExport(data.reportData ?? {
-    version: 1, generatedAt: data.generatedAt, demo: Boolean(data.demo), project: { name: data.projectName },
-    task: { goal: data.task, status: status.key, durationMs: data.durationMs },
-    git: { files, summary: { changedFiles: data.fileCount, additions: data.additions, deletions: data.deletions } },
-    tests, screenshots: screenshots.map(({ image, ...shot }) => shot),
-    redaction: { totalReplacements: data.redactionCount, replacements: Object.fromEntries(redactionDetails.map(item => [item.name, item.count])) },
-    warnings,
-  });
-  const exportPayload = serializeInlineJson({ report: exportReport, markdown: data.summaryMarkdown ?? reportMarkdown(exportReport, data.locale) });
   const totals = { additions: data.additions ?? files.reduce((n, f) => n + (Number(f.additions) || 0), 0), deletions: data.deletions ?? files.reduce((n, f) => n + (Number(f.deletions) || 0), 0) };
-  const overview = '<section class="ed-section ed-overview" id="ed-overview"><header class="ed-section-head"><h2>' + detailCopy.summary + '</h2></header><dl><div><dt>' + detailCopy.duration + '</dt><dd>' + formatReportDuration(data.durationMs, data.locale) + '</dd></div><div><dt>' + detailCopy.delta + '</dt><dd class="ed-delta"><b>+' + totals.additions + '</b><i>−' + totals.deletions + '</i></dd></div><div><dt>' + detailCopy.views + '</dt><dd>' + screenshots.length + '</dd></div></dl></section>';
+  const overview = '<section class="ed-section ed-overview" id="ed-overview"><dl aria-label="' + detailCopy.summary + '"><div><dt>' + detailCopy.duration + '</dt><dd>' + formatReportDuration(data.durationMs, data.locale) + '</dd></div><div><dt>' + detailCopy.delta + '</dt><dd class="ed-delta"><b>+' + totals.additions + '</b><i>−' + totals.deletions + '</i></dd></div><div><dt>' + detailCopy.views + '</dt><dd>' + screenshots.length + '</dd></div><div><dt>' + copy.privacy + '</dt><dd><a href="#ed-privacy">' + privacyMetric.value + ' ' + escape(text.redactions) + '</a></dd></div></dl></section>';
   const diffPanels = files.map((file, index) => {
     const reason = file.diffUnavailable === "binary" ? detailCopy.binary : file.diffUnavailable === "untracked" ? detailCopy.untracked : ["oversize", "limit"].includes(file.diffUnavailable) ? detailCopy.omitted : detailCopy.missing;
     const lines = file.diff === undefined ? '<p class="ed-diff-missing">' + reason + '</p>' : '<pre class="ed-diff-code">' + String(file.diff).split(/\r?\n/).map(line => '<code class="ed-diff-line ' + (line.startsWith("@@") ? "hunk" : line.startsWith("+") && !line.startsWith("+++") ? "addition" : line.startsWith("-") && !line.startsWith("---") ? "deletion" : "") + '">' + escape(line) + '\n</code>').join("") + '</pre>';
@@ -63,19 +55,25 @@ export function renderDijiangDocument(data, text, status, parts) {
   const pair = findComparisonPair(screenshots);
   const comparison = '<div class="ed-comparison"><h3>' + detailCopy.compare + '</h3>' + (pair ? '<div class="ed-comparison-stage" data-ed-comparison data-before="ed-shot-' + screenshots.indexOf(pair.before) + '" data-after="ed-shot-' + screenshots.indexOf(pair.after) + '"><span class="ed-compare-label">' + detailCopy.before + '</span><span class="ed-compare-label ed-compare-label--after">' + detailCopy.after + '</span><div class="ed-compare-before" data-ed-derived></div><div class="ed-compare-after" data-ed-derived></div><i class="ed-compare-handle" aria-hidden="true"></i></div><label class="ed-compare-control">' + detailCopy.position + '<input type="range" min="0" max="100" value="50" step="1" data-ed-compare-range aria-label="' + detailCopy.position + '"><output>50%</output></label>' : '<p class="ed-more">' + detailCopy.noPair + '</p>') + '</div>';
   const outputs = [[text.manifestReport, data.reportPath], [text.manifestSummary, data.summaryPath], [text.manifestPoster, data.posterPath]].filter(([, path]) => path);
-  const targets = ["ed-task", "ed-changes", "ed-tests", "ed-captures", "ed-outputs"];
+  const targets = parts.destinations.map(destination => "ed-" + destination);
   const empty = (kind, title, detail) => `<div class="ed-empty" data-empty-state="${kind}"><strong>${escape(title)}</strong><p>${escape(detail)}</p></div>`;
   const fileRows = gitState === "unavailable"
     ? empty("git-unavailable", text.gitUnavailableTitle, text.gitUnavailableDetail)
     : files.length ? `<ol class="ed-files">${files.map((file, index) => `<li><button type="button" data-ed-file="${index}" aria-pressed="${index === 0}" aria-controls="ed-diff-${index}"><span class="ed-index">${String(index + 1).padStart(2, "0")}</span><code>${escape(file.path)}</code><span class="ed-delta"><b>+${Number(file.additions) || 0}</b><i>−${Number(file.deletions) || 0}</i></span></button></li>`).join("")}</ol>`
       : gitState === "clean" ? empty("git-clean", text.gitCleanTitle, text.gitCleanDetail) : empty("git-details-missing", text.gitChangedMissingTitle, text.gitChangedMissingDetail);
+  const firstFailure = tests.findIndex(test => test.status === "failed");
+  const reviewTitle = data.demo ? (en ? "Demo notes" : "演示说明") : copy.warnings;
+  const reviewItems = [
+    ...(firstFailure >= 0 ? [en ? "See the failed checks in Verification receipts." : "测试未通过，请查看下方的验证回执。"] : []),
+    ...warnings,
+  ];
   const testRows = tests.length ? `<ul class="ed-receipts">${tests.map((test, index) => {
-    const key = test.exitCode !== 0 ? "failed" : ["passed", "failed", "skipped"].includes(test.status) ? test.status : "passed";
+    const key = test.status;
     const presentation = text.status[key];
-    return `<li data-status="${key}"><details ${index === 0 ? "open" : ""}><summary><span class="ed-receipt-mark" aria-label="${escape(presentation.receipt)}">${presentation.symbol}</span><code>${escape(test.command)}</code><span class="ed-receipt-result">${escape(presentation.receipt)}<small>${escape(test.duration || "")} · ${escape(text.exit)} ${Number(test.exitCode) || 0}</small></span></summary><pre>${escape(test.output || copy.emptyOutput)}</pre>${test.outputTruncated ? `<p class="ed-more">${detailCopy.truncated}</p>` : ""}</details></li>`;
+    return `<li data-status="${key}"><details ${index === Math.max(0, firstFailure) ? "open" : ""}><summary><span class="ed-receipt-mark" aria-label="${escape(presentation.receipt)}">${presentation.symbol}</span><code>${escape(test.command)}</code><span class="ed-receipt-result">${escape(presentation.receipt)}<small>${test.duration ? escape(test.duration) + " · " : ""}${escape(text.exit)} ${Number(test.exitCode) || 0}</small></span></summary><pre>${escape(test.output || copy.emptyOutput)}</pre>${test.outputTruncated ? `<p class="ed-more">${detailCopy.truncated}</p>` : ""}</details></li>`;
   }).join("")}</ul>` : empty(testState === "unconfigured" ? "tests-unconfigured" : "test-receipts-missing", testState === "unconfigured" ? text.testsUnconfiguredTitle : text.testsMissingTitle, testState === "unconfigured" ? text.testsUnconfiguredDetail : text.testsMissingDetail);
   const excluded = (data.isolatedEvidenceViewports?.length ?? 0) + (data.unclassifiedEvidenceViewports?.length ?? 0) + (data.invalidEvidenceViewports?.length ?? 0);
-  const captures = screenshots.length ? `<div class="ed-captures">${screenshots.map((shot, index) => `<details ${shot.kind !== "before" || index === 0 ? "open" : ""}><summary><span>${String(index + 1).padStart(2, "0")}</span>${escape(shot.label)}</summary><figure><div class="ed-shot"><img id="ed-shot-${index}" src="data:${shot.mimeType};base64,${shot.image}" alt="${escape(shot.label)}" loading="${index === 0 ? "eager" : "lazy"}"></div><figcaption>${escape(shot.label)}<button type="button" data-ed-capture="ed-shot-${index}" title="${escape(copy.full)}">${icons.download}${escape(copy.full)}</button></figcaption></figure></details>`).join("")}</div>${excluded ? parts.integrity : ""}` : parts.integrity;
+  const captures = screenshots.length ? `<div class="ed-captures">${screenshots.map((shot, index) => `<details ${shot.kind !== "before" || index === 0 ? "open" : ""}><summary><span>${String(index + 1).padStart(2, "0")}</span>${escape(shot.label)}</summary><figure><div class="ed-shot"><img id="ed-shot-${index}" src="data:${shot.mimeType};base64,${shot.image}" alt="${escape(shot.label)}" loading="${index === 0 ? "eager" : "lazy"}"></div><figcaption>${shot.viewport?.width && shot.viewport?.height ? Number(shot.viewport.width) + " × " + Number(shot.viewport.height) : ""}<button type="button" data-ed-capture="ed-shot-${index}" title="${escape(copy.full)}">${icons.download}${escape(copy.full)}</button></figcaption></figure></details>`).join("")}</div>${excluded ? parts.integrity : ""}` : parts.integrity;
   const captureSection = `<section class="ed-section ed-visual evidence-page" id="ed-captures" aria-label="${escape(copy.capture)}"><header class="ed-section-head"><h2>${escape(copy.capture)}</h2><span>${String(screenshots.length).padStart(2, "0")} / ${String(screenshots.length + excluded).padStart(2, "0")} ${escape(data.visualProject === false && !screenshots.length ? text.captureOptionalMeta : text.captureMatched)}</span></header>${captures}${screenshots.length ? comparison : ""}</section>`;
   const statusAria = `${en ? "Status: " : "状态："}${status.badge}`;
   const settingsIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sliders-horizontal" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>';
@@ -87,21 +85,50 @@ export function renderDijiangDocument(data, text, status, parts) {
     <label class="ed-option-row">${en ? "Background frame cap" : "背景帧率上限"}<select data-ed-pref="fps"><option value="24">24 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option></select></label>
     <label class="ed-option-row">${en ? "Background speed" : "背景速度"}<input type="range" min="0.5" max="2" step="0.5" value="1" data-ed-pref="speed"><output data-ed-speed-output>1x</output></label>
   </div></details>`;
-  const station = `<section class="ed-station field-readout" aria-label="${escape(copy.station)}"><header><span>${escape(copy.station)}</span><small>DIJIANG / LOCAL</small></header><p class="ed-station-code">${escape(status.fieldKicker)}</p><div class="ed-verdict" role="status" aria-label="${escape(statusAria)}"><span aria-hidden="true">${escape(status.symbol)}</span><strong>${escape(status.badge)}</strong></div><p class="ed-outcome" aria-label="${escape((en ? "Status: " : "状态：") + status.deliverable)}">${escape(status.deliverable)}</p><div class="ed-metrics">${parts.metrics}</div><footer><span>${escape(copy.privacy)}</span><b>${Number(data.redactionCount) || 0} ${escape(text.redactions)}</b></footer></section>`;
-  const reportMeta = `<dl class="ed-meta"><div><dt>${en ? "REVISION" : "比较范围"}</dt><dd>${escape(gitState === "unavailable" ? text.gitUnavailableMeta : data.gitRange || text.noRecords)}</dd></div><div><dt>${en ? "CAPTURED" : "报告时间"}</dt><dd>${escape(data.generatedAt || copy.untimed)}</dd></div></dl>`;
+  const mark = '<svg viewBox="0 0 56 50" width="40" height="36" fill="currentColor" aria-hidden="true"><path d="M28 1 1 48h10L28 18l10 17h10zM28 25 15 48h27l-5-8H29l4-7zM41 39h9l5 9h-9z"/></svg>';
+  const stations = [
+    changes, verification,
+    { key: "captures", state: screenshots.length ? "available" : "empty", value: screenshots.length, label: copy.capture },
+  ];
+  const priority = testState === "failed" ? "tests"
+    : data.visualProject && !screenshots.some(shot => shot.kind !== "before" && shot.captureMode !== "region") ? "captures"
+    : testState === "unconfigured" || tests.some(test => test.status === "skipped") ? "tests"
+    : gitState === "unavailable" ? "changes" : null;
+  const station = `<section class="ed-station field-readout" aria-label="${escape(copy.station)}">
+    <svg class="ed-links" viewBox="0 0 600 320" preserveAspectRatio="none" aria-hidden="true">
+      <path class="ed-wire" data-to="changes" pathLength="100" d="M300 169H155L95 109V77"/>
+      <path class="ed-wire" data-to="tests" pathLength="100" d="M300 169H448L510 107V90"/>
+      <path class="ed-wire" data-to="captures" pathLength="100" d="M300 169V205L363 268H458"/>
+    </svg>
+    <div class="ed-core" aria-hidden="true"><div class="ed-platform"><i></i><i></i><i></i></div>${mark}</div>
+    ${stations.map(({key,state,value,label})=>`<a href="#ed-${key}" class="ed-node" ${key === priority ? 'data-priority ' : ''}data-metric-state="${state}">
+      <i>${reportIcon(key)}</i><span>${escape(label)}</span><b>${value}</b></a>`).join("")}
+  </section>`;
+  const instant = new Date(data.generatedAt || "");
+  const timestamp = Number.isNaN(instant.getTime()) ? escape(data.generatedAt || copy.untimed)
+    : `<time datetime="${instant.toISOString().replace(".000Z", "Z")}">${instant.toISOString().slice(0,16).replace("T", " ")} UTC</time>`;
+  const reportMeta = `<dl class="ed-meta"><div><dt>${en ? "REVISION" : "比较范围"}</dt><dd>${escape(gitState === "unavailable" ? text.gitUnavailableMeta : data.gitRange || text.noRecords)}</dd></div><div><dt>${en ? "CAPTURED" : "报告时间"}</dt><dd>${timestamp}</dd></div></dl>`;
   const body = `<a class="ed-skip" href="#ed-evidence">${escape(copy.skip)}</a>
     <article class="poster dijiang-console" data-theme="frontier-signal" data-status="${status.key}" data-demo="${data.demo === true}">
-      <header class="ed-mast"><a class="ed-brand" href="#ed-task"><b>DS</b><span>${escape(text.fieldTheme)}<small>DSH / DIJIANG</small></span></a><div class="ed-mast-meta"><span>${escape(copy.local)}</span><span>${escape(data.demo ? copy.sample : copy.snapshot)}</span>${preferences}</div></header>
-      <nav class="ed-stages current-route" aria-label="${escape(copy.jump)}">${data.stages.map((stage, index) => `<a href="#${targets[index]}" ${index === 0 ? 'aria-current="location"' : ""}><b>${String(index + 1).padStart(2, "0")}</b><span>${escape(stage)}</span><i aria-hidden="true">${icons.arrow}</i></a>`).join("")}</nav>
+      <header class="ed-mast"><a class="ed-brand" href="#ed-task"><b>${mark}</b><span>${escape(text.fieldTheme)}<small>DSH / DIJIANG</small></span></a><div class="ed-mast-meta"><span>${escape(copy.local)}</span><span>${escape(data.demo ? copy.sample : copy.snapshot)}</span>${preferences}</div></header>
+      <nav class="ed-stages current-route" aria-label="${escape(copy.jump)}">${data.stages.map((stage, index) => `<a href="#${targets[index]}" ${index === 0 ? 'aria-current="location"' : ""}><b>${reportIcon(parts.destinations[index])}</b><span>${escape(stage)}</span></a>`).join("")}</nav>
       <div class="ed-bridge"><canvas class="ed-contours" aria-hidden="true"></canvas><div class="ed-shell">
-        <header class="ed-heading" id="ed-task"><div><p class="ed-heading-code">${escape(copy.overview)} <span>// ${escape(status.fieldKicker)}</span></p><h1>${escape(data.projectName)}</h1><p class="ed-task">${escape(data.task)}</p></div>${station}</header>
+        <header class="ed-heading" id="ed-task">
+          <div class="ed-brief">
+            <p class="ed-heading-code">${escape(copy.overview)} <span aria-hidden="true">// DIJIANG</span></p>
+            <h1 data-long="${data.projectName.length>17}">${escape(data.projectName)}</h1>
+            <p class="ed-task">${escape(data.task)}</p>
+            <div class="ed-verdict" role="status" aria-label="${escape(statusAria)}"><span aria-hidden="true">${escape(status.symbol)}</span><strong>${escape(status.badge)}</strong>${data.demo ? "" : `<small aria-label="${escape((en ? "Status: " : "状态：") + status.deliverable)}">${escape(status.deliverable)}</small>`}</div>
+          </div>
+          ${station}
+        </header>
       </div></div>
       <div class="ed-shell">
         <div class="ed-workspace" id="ed-evidence">
           <aside class="ed-side">
-            <section class="ed-review" aria-label="${escape(copy.warnings)}"><header><h2>${escape(copy.warnings)}</h2><span>${String(warnings.length).padStart(2, "0")}</span></header>${warnings.length ? `<ul>${warnings.map((warning) => `<li>${escape(warning)}</li>`).join("")}</ul>` : `<p>${escape(copy.noWarnings)}</p>`}</section>
+            <section class="ed-review" data-notice="${data.demo ? 'demo' : reviewItems.length ? 'review' : 'clear'}" aria-label="${escape(reviewTitle)}"><header><h2>${escape(reviewTitle)}</h2>${data.demo ? "" : `<span>${String(reviewItems.length).padStart(2, "0")}</span>`}</header>${reviewItems.length ? `<ul>${reviewItems.map((warning) => `<li>${escape(warning)}</li>`).join("")}</ul>` : `<p>${escape(copy.noWarnings)}</p>`}</section>
             ${reportMeta}
-            <div class="ed-scope"><span>${escape(copy.scope)}</span><p>${escape(text.scopeGit)} · ${escape(text.scopeTests)} · ${escape(data.visualProject === false ? text.scopeScreensOptional : text.scopeScreens)}</p></div>
+            <div class="ed-scope"><span>${escape(copy.scope)}</span><p>${escape(gitState === "unavailable" ? text.scopeLocalFiles : text.scopeGit)} · ${escape(testState === "unconfigured" ? text.scopeTestsUnconfigured : text.scopeTests)} · ${escape(data.visualProject === false && !screenshots.length ? text.scopeScreensOptional : text.scopeScreens)}</p></div>
           </aside>
           <div class="ed-main">
             ${overview}
@@ -116,14 +143,11 @@ export function renderDijiangDocument(data, text, status, parts) {
         </div><footer class="ed-footer"><span>${escape(text.footer)}</span><span>DSH / ${escape(copy.archive)}</span></footer>
       </div>
     </article>`;
-  return `<!doctype html><html lang="${data.locale}" data-dijiang-motion="full"><head><!--${lucideLicense}--><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(data.projectName)} · ${escape(text.fieldTheme)}</title><style>${dijiangConsoleCss}${dijiangRefinementCss}</style></head><body>${renderDijiangLoader(data.projectName, en, parts.instrument)}${body}<script id="ed-export-data" type="application/json">${exportPayload}</script><script>${dijiangMotionScript}</script><script>${dijiangConsoleScript}</script></body></html>`;
+  return `<!doctype html><html lang="${data.locale}" data-dijiang-motion="full"><head><!--${lucideLicense}--><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(data.projectName)} · ${escape(text.fieldTheme)}</title><style>${dijiangConsoleCss}${dijiangRefinementCss}${captureViewerCss}</style></head><body>${renderDijiangLoader(data.projectName, en, parts.instrument)}${body}<script id="ed-export-data" type="application/json">${exportPayload(data, status, screenshots)}</script><script>${dijiangMotionScript}</script><script>${dijiangConsoleScript};${exportScript}</script></body></html>`;
 }
 
 const dijiangConsoleScript = `(()=>{
   const root=document.documentElement;
-  const links=[...document.querySelectorAll('.ed-stages a')];
-  const mark=()=>{links.forEach(a=>{if(a.hash===location.hash)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})};
-  addEventListener('hashchange',mark);if(location.hash)mark();
   const notice=document.querySelector('.ed-notice');
   const en=root.lang==='en';
   document.querySelectorAll('[data-ed-file]').forEach(button=>button.addEventListener('click',()=>{
@@ -140,22 +164,8 @@ const dijiangConsoleScript = `(()=>{
     const update=()=>{comparison.querySelector('.ed-compare-after').style.clipPath='inset(0 0 0 '+slider.value+'%)';comparison.querySelector('.ed-compare-handle').style.left=slider.value+'%';slider.nextElementSibling.value=slider.value+'%'};
     slider.addEventListener('input',update);update();
   }
-  document.querySelectorAll('[data-ed-export]').forEach(button=>button.addEventListener('click',()=>{
-    const payload=JSON.parse(document.getElementById('ed-export-data').textContent);
-    const json=button.dataset.edExport==='json';
-    const url=URL.createObjectURL(new Blob([json?JSON.stringify(payload.report,null,2):payload.markdown],{type:json?'application/json':'text/markdown'}));
-    const anchor=document.createElement('a');anchor.href=url;anchor.download=(payload.report.demo?'delivery-demo-report':'delivery-report')+(json?'.json':'.md');anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }));
   document.querySelectorAll('[data-ed-copy]').forEach(button=>button.addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(button.dataset.edCopy);notice.textContent=en?'Copied':'已复制'}catch{notice.textContent=en?'Copy unavailable; select the path text.':'复制不可用，请选择路径文本。'}
   }));
-  document.querySelectorAll('[data-ed-capture]').forEach(button=>button.addEventListener('click',()=>{
-    const image=document.getElementById(button.dataset.edCapture);if(!image)return;
-    const anchor=document.createElement('a');anchor.href=image.src;anchor.download=button.dataset.edCapture+'.'+(image.src.match(/^data:image\\/(png|jpeg|webp)/)?.[1]||'png');anchor.click();
-  }));
-  document.querySelector('[data-ed-download]')?.addEventListener('click',()=>{
-    const clone=document.documentElement.cloneNode(true);clone.querySelector('.loader')?.remove();clone.dataset.loaderReady='true';clone.querySelectorAll('[data-ed-derived]').forEach(node=>node.replaceChildren());
-    const url=URL.createObjectURL(new Blob(['<!doctype html>'+clone.outerHTML],{type:'text/html'}));
-    const anchor=document.createElement('a');anchor.href=url;anchor.download='dijiang-delivery.html';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  });
+
 })()`;

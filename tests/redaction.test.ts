@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { redact } from "../src/core";
 
 describe("redact", () => {
+  it("hides prefixed configuration names and quoted Windows directories with spaces", () => {
+    const text = String.raw`DB_PASSWORD=demo-bird OPENAI_API_KEY='demo-river' GITHUB_TOKEN=demo-tide "C:\Users\Demo User\Documents\Project" tests: passed`;
+    const result = redact(text);
+    expect(result.text).not.toMatch(/demo-|Demo User|Documents|Project/);
+    expect(result.text).toContain("tests: passed");
+    expect(result.summary.replacements).toMatchObject({ token: 3 });
+  });
   it("redacts authorization values, tokens, and local paths", () => {
     const result = redact(
       "Authorization: Bearer super-secret api_key=abc123 H:\\Users\\sam\\project /home/sam/project",
